@@ -1,4 +1,4 @@
-"""De-lattice options: bg_prefilter (coarse-wind pre-blur) and z0c_smooth_px."""
+"""``gauss_blur_hw``: the Gaussian the solve-terrain smoothing (``proj3d_terrain_sigma_px``) applies."""
 
 import torch
 
@@ -17,8 +17,8 @@ def test_gauss_blur_identity_and_smoothing():
 
 
 def test_gauss_blur_kills_grid_harmonic():
-    """A checkerboard at the coarse-cell scale (the lattice artifact) is strongly
-    damped; a smooth large-scale gradient passes nearly untouched."""
+    """A pixel-scale checkerboard is strongly damped; a smooth large-scale gradient passes
+    nearly untouched."""
     xs = torch.arange(32).float()
     checker = ((xs[None, :] // 1 + xs[:, None] // 1) % 2 * 2 - 1)[None]  # px-scale checker
     grad = (xs / 31.0)[None, None, :].expand(1, 32, 32)

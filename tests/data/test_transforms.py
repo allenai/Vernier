@@ -116,7 +116,7 @@ def test_crop_slices_and_mask_follows_target():
 
 
 def test_crop_filters_and_shifts_station_identity():
-    """`stations_sid`/`stations_yx` (StationDataset dense mode, see vernier/data/dataset.py)
+    """`stations_sid`/`stations_yx` (StationDataset, see vernier/data/dataset.py)
     live on the PRE-crop fetch footprint at the target's resolution: a station outside
     the post-crop window gets sid=-1 (yx=-1); one inside survives with yx shifted into
     post-crop pixel coords."""
@@ -146,6 +146,29 @@ def test_crop_center_is_deterministic():
     s = {"stations_x": torch.randn(4, 6, 300, 300), "lr": torch.randn(4, 6, 12, 12)}
     a, b = crop(dict(s)), crop(dict(s))
     assert torch.equal(a["stations_x"], b["stations_x"])
+
+
+def test_center_crop_stamps_target_grid_origin():
+    """Under emit_geo the cropped target grid's SW edge relative to the query centroid rides in meta
+    (x0_rel, y0_rel) for consumers that place every target cell themselves."""
+    s = {
+        "stations_x": torch.randn(3, 2, 64, 64),
+        "stations_mask": torch.zeros(3, 2, 64, 64, dtype=torch.bool),
+        # the dense raster's first cell centre is 3150 m west / south of the centroid (64 px × 100 m fetch)
+        "stations_x__geo": torch.tensor([-3150.0, -3150.0, 100.0, 100.0], dtype=torch.float64),
+    }
+    crop = StreamRandomCrop(
+        target_key="stations_x",
+        key_grid_res={"stations_x": 100.0, "stations_mask": 100.0},
+        key_patch={},
+        mask_keys=("stations_mask",),
+        target_res_px=32,
+        crop_mode="center",
+    )
+    out = crop(s)  # 64 → 32 px centre crop: offset (16, 16)
+    assert out["stations_x"].shape[-2:] == (32, 32)
+    assert float(out["meta"]["x0_rel"]) == pytest.approx(-3200.0 + 16 * 100.0)
+    assert float(out["meta"]["y0_rel"]) == pytest.approx(-3200.0 + 16 * 100.0)
 
 
 def test_crop_area_tolerance_errors():

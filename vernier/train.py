@@ -24,7 +24,6 @@ as a Hydra override (``key=value``).
 from __future__ import annotations
 
 import contextlib
-import copy
 import dataclasses
 import hashlib
 import json
@@ -33,7 +32,6 @@ import os
 import re
 import shutil
 import signal
-import subprocess
 import sys
 import time
 import warnings
@@ -55,7 +53,6 @@ from tqdm import tqdm
 from vernier.checkpoint_selection import checkpoint_criterion
 from vernier.data.dummy import noise_stream_names, split_batch
 from vernier.data.grid_lattice import cfg_grid_registration
-from vernier.data.observation_operator import random_mask_active, random_observation_mask
 from vernier.data.wind_frame import cfg_wind_frame
 from vernier.ddp import (
     EMA,
@@ -82,23 +79,18 @@ from vernier.derived_losses import (
     joint_derived_prediction_inputs,
 )
 from vernier.fgn_mode import (
-    apply_deterministic_fgn,
     ensemble_enabled,
     evaluation_dropout_context,
     model_ensemble_enabled,
     model_noise_enabled,
     noise_enabled,
     training_dropout_context,
-    validation_log_payload,
 )
 from vernier.forecast_window import apply_frame_embedder, apply_rope_anchor
 from vernier.metrics import (
-    CurlDivLoss,
-    GradBandLoss,
     atrous_band_gain_sums,
     atrous_bands,
     crps_fair_map,
-    divergence_loss,
     edge_share_sums_by_octave,
     finalize_member_structure_metrics,
     finalize_structure_metrics,
@@ -111,17 +103,14 @@ from vernier.metrics import (
     masked_mae,
     masked_mse,
     masked_mse_channel_sums,
-    masked_sample_metrics,
     rank_histogram_counts,
     station_structure_member_sums,
     station_structure_sums,
     wind_speed_crps_sums,
 )
-from vernier.models.noise_pyramid import PyramidConfig, model_pyramid_context
 from vernier.phys_head import (
     apply_phys_head,
     build_phys_head_spec,
-    ensure_clean_hrrr_output,
     fine_head_params,
     hrrr_cond_tag,
     phys_head_fm_losses,
@@ -152,50 +141,6 @@ try:
     load_dotenv()  # picks up .env in CWD for wandb creds, if present
 except ImportError:
     pass
-
-# ---------------------------------------------------------------------------
-# Beaker metadata helpers — update the workload description shown on the
-# Beaker experiment page with a W&B link and training progress.
-# Only works inside a Beaker *batch job* (not a session).
-# ---------------------------------------------------------------------------
-_BEAKER_UPDATE_INTERVAL = 30  # seconds between metadata refreshes
-_last_beaker_update: float = 0.0
-_beaker_update_disabled: bool = False
-
-
-def _update_beaker_metadata(step: int, max_steps: int, wandb_url: str | None = None) -> None:
-    """Best-effort update of the Beaker workload description."""
-    global _last_beaker_update, _beaker_update_disabled
-    if _beaker_update_disabled:
-        return
-
-    now = time.time()
-    if now - _last_beaker_update < _BEAKER_UPDATE_INTERVAL:
-        return
-    _last_beaker_update = now
-
-    if os.environ.get("BEAKER_WORKLOAD_ID") is None:
-        _beaker_update_disabled = True
-        return
-
-    pct = step / max_steps * 100
-    parts = [f"[{step}/{max_steps} steps \u2014 {pct:.1f}%]"]
-    if wandb_url:
-        parts.append(wandb_url)
-    desc = "  ".join(parts)
-
-    try:
-        from gantry.api import update_workload_description
-
-        update_workload_description(desc, strategy="replace")
-    except Exception as e:
-        err_msg = str(e)
-        if "session" in err_msg:
-            print("[beaker] running in a session, description updates disabled")
-            _beaker_update_disabled = True
-        else:
-            print(f"[beaker] description update failed: {err_msg}")
-
 
 # ---------------------------------------------------------------------------
 # Graceful preemption — Beaker sends SIGTERM (then SIGKILL after a short grace
@@ -232,69 +177,6 @@ def _recover_wandb_id(out_dir: Path) -> str | None:
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_DIR = str(REPO_ROOT / "configs")
-
-
-def _maybe_launch_val_job(cfg: DictConfig, out_dir: Path, rank: int) -> None:
-    """Rank-0, best-effort: submit the standalone validation Beaker job ONCE for
-    this run (``scripts/launch_validate.sh``). Idempotent via a marker file in
-    ``out_dir`` (persists on the shared FS across Beaker retries/preemptions, so a
-    relaunched trainer never spawns a second validator). No-op when validation is
-    disabled, ``cfg.val.spawn_job`` is false, or we're not inside a Beaker batch
-    job. Never raises — a failed submit must not take the trainer down."""
-    if not is_main(rank) or not val_enabled(cfg):
-        return
-    if not bool(cfg.get("val", {}).get("spawn_job", True)):
-        return
-    if os.environ.get("BEAKER_WORKLOAD_ID") is None:
-        return  # only auto-launch from inside a Beaker batch job
-    marker = out_dir / ".val_job_launched"
-    if marker.exists():
-        return
-    script = REPO_ROOT / "scripts" / "launch_validate.sh"
-    if not script.exists():
-        print(f"[val-job] {script} not found; skipping auto-launch (run it manually to validate)")
-        return
-    name = str(cfg.get("run_name") or cfg.get("wandb_name") or "")
-    env = dict(os.environ)
-    env["RUN_DIR"] = str(out_dir)
-    env["VAL_GPUS"] = str(int(cfg.get("val", {}).get("job_gpus", 8)))
-    if name:
-        env["NAME"] = f"{name}-val"
-    # gantry's --timeout defaults to 0 (submit + return immediately), so this runs
-    # synchronously and yields a real exit code. Capture ALL output to a log so a
-    # failed submit is diagnosable (the first failure mode was an unresolved
-    # ACCOUNT -> bad secret names, which the old fire-and-forget Popen hid). Write
-    # the idempotency marker ONLY on success, so a Beaker retry re-attempts a
-    # failed submit. Bounded by spawn_timeout_s so a hung gantry can't stall the
-    # trainer's startup indefinitely.
-    log_path = out_dir / "val_job_launch.log"
-    timeout_s = float(cfg.get("val", {}).get("spawn_timeout_s", 300))
-    try:
-        with open(log_path, "w") as logf:
-            proc = subprocess.run(
-                ["bash", str(script)],
-                cwd=str(REPO_ROOT),
-                env=env,
-                stdout=logf,
-                stderr=subprocess.STDOUT,
-                timeout=timeout_s,
-            )
-        if proc.returncode == 0:
-            with contextlib.suppress(OSError):
-                marker.write_text(f"submitted from workload {os.environ.get('BEAKER_WORKLOAD_ID')}\n")
-            print(f"[val-job] submitted standalone validation Beaker job for {out_dir} (log: {log_path})")
-        else:
-            print(
-                f"[val-job] submit FAILED (exit {proc.returncode}); see {log_path}. "
-                f"Run scripts/launch_validate.sh manually with RUN_DIR={out_dir}"
-            )
-    except subprocess.TimeoutExpired:
-        print(
-            f"[val-job] submit timed out after {timeout_s:.0f}s; see {log_path}. "
-            f"Check Beaker or run scripts/launch_validate.sh manually with RUN_DIR={out_dir}"
-        )
-    except Exception as e:  # pragma: no cover — best-effort
-        print(f"[val-job] failed to submit validation job ({e}); run scripts/launch_validate.sh manually")
 
 
 def _apply_unet_size(cfg: DictConfig) -> None:
@@ -361,108 +243,6 @@ def _apply_convcnp_size(cfg: DictConfig) -> None:
         cfg.model = new
 
 
-def _apply_joint_mean(cfg: DictConfig) -> None:
-    """``joint_mean.enabled``: post-compose surgery for the JOINT mean-corrector +
-    residual-FM mode (the ``joint`` master; wiki/joint.md). On the composed cfg it
-    (a) sets ``target_mode: mean_residual`` (obs ship physical/const-z; the residual
-    forms in-step against the predicted mean), (b) under ``target=analysis`` clones
-    the hrrr forecast child onto the ANALYSIS zarr as a ``supervise: true`` dense
-    target (plain time-indexed → valid times; the build_loader supervise loop
-    residualizes it against the forecast, z-scored by ``an_residual_stats_name``) —
-    under ``target=stations`` NO analysis child is added (analysis stays eval-only:
-    the validator's ``an_ref`` injection provides the skill baseline), (c) appends
-    the ``clean: true`` mean-head output def on the hrrr stream, (d) turns on
-    ``model.noise_isolation``, and (e) under ``mean_grid=fine`` sets
-    ``upsample_hrrr`` so the existing geometry-clone machinery lifts the hrrr
-    stream (and the mean head with it) to the target grid. Idempotent (validator
-    cfg.yaml reload).
-
-    ``joint_mean.target`` is MUTUALLY EXCLUSIVE by construction: ``analysis``
-    trains the mean head densely (λ_an) and forbids λ_stn_mean; ``stations``
-    trains it through the station pull only (λ_stn_mean) and forbids λ_an — the
-    two supervisions are never mixed."""
-    jm = cfg.get("joint_mean")
-    if not jm or not jm.get("enabled", False):
-        return
-    if cfg.get("mu_ckpt"):
-        raise ValueError(
-            "joint_mean is mutually exclusive with mu_ckpt — the mean_residual target has ONE μ source: "
-            "the co-trained mean head (joint_mean.enabled) OR the frozen stage-1 regressor (mu_ckpt)"
-        )
-    if not str(OmegaConf.select(cfg, "model._target_", default="")).endswith("EarthDiT"):
-        raise ValueError("joint_mean requires an EarthDiT body (model/size=unet is incompatible)")
-    if str(cfg.get("objective", "fm")) != "fm":
-        raise ValueError("joint_mean requires objective=fm (the mean head IS the deterministic branch)")
-    if str(OmegaConf.select(cfg, "model.conditionals_attention", default="joint")) != "joint":
-        raise ValueError("joint_mean requires conditionals_attention='joint'")
-    if str(OmegaConf.select(cfg, "model.attention_type", default="joint_space_time")) != "joint_space_time":
-        raise ValueError("joint_mean requires attention_type='joint_space_time' (directed mask)")
-    if not bool(OmegaConf.select(cfg, "model.zero_init_output", default=True)):
-        raise ValueError("joint_mean requires zero_init_output=true (μ ≡ fc at init is the target ramp)")
-    if str(cfg.get("xt_source", "stations")) != "stations":
-        raise ValueError(
-            "joint_mean supports xt_source=stations only (sims enter via phys.target=sims — the joint_sims master)"
-        )
-    if not str(cfg.get("residual_stats_name", "")).startswith("const:"):
-        warnings.warn("joint_mean: residual_stats_name is a table, not const: — it will go stale as μ trains")
-    # -- target: analysis | stations (mutually exclusive supervisions) --
-    target = str(jm.get("target", "analysis"))
-    lam_an = float(jm.get("lambda_an", 1.0))
-    lam_stn = float(jm.get("lambda_stn_mean", 0.0))
-    if target == "analysis":
-        if lam_stn > 0:
-            raise ValueError(
-                "joint_mean.target=analysis is exclusive with lambda_stn_mean>0 — the mean head is "
-                "trained on the analysis OR on stations, never mixed (set joint_mean.target=stations)"
-            )
-        if lam_an <= 0:
-            raise ValueError("joint_mean.target=analysis needs lambda_an > 0")
-    elif target == "stations":
-        # lambda_an is FORCED to 0 below (never mixed by construction) — the
-        # train.yaml default of 1.0 would otherwise demand a redundant override.
-        if lam_stn <= 0:
-            raise ValueError("joint_mean.target=stations needs lambda_stn_mean > 0 (the mean head's only loss)")
-        if str(jm.get("baseline", "ema")) == "analysis":
-            raise ValueError(
-                "joint_mean.baseline=analysis needs the analysis child — unavailable under target=stations"
-            )
-    else:
-        raise ValueError(f"joint_mean.target must be analysis|stations, got {target!r}")
-    # -- mean_grid: coarse (head at native 3 km, U at composition) | fine (head on
-    #    the upsample_hrrr-lifted target-grid stream, U ≡ identity) --
-    mean_grid = str(jm.get("mean_grid", "coarse"))
-    if mean_grid not in ("coarse", "fine"):
-        raise ValueError(f"joint_mean.mean_grid must be coarse|fine, got {mean_grid!r}")
-    if mean_grid == "coarse" and bool(cfg.get("upsample_hrrr", False)):
-        raise ValueError("upsample_hrrr with joint_mean requires joint_mean.mean_grid=fine (one knob, one geometry)")
-    with open_dict(cfg):
-        cfg.target_mode = "mean_residual"
-        if target == "stations":
-            cfg.joint_mean.lambda_an = 0.0
-        if mean_grid == "fine":
-            cfg.upsample_hrrr = True  # _apply_upsample_hrrr (load_cfg) clones xt geometry onto hrrr*
-        # (b) analysis supervise child — analysis target mode only (the
-        # validate.inject_an_baseline cloning trick). Under target=stations the
-        # validator injects the read-only an_ref child instead (skill/an only).
-        if target == "analysis" and "analysis_sup" not in cfg.dataset.datasets:
-            hrrr = cfg.dataset.datasets.hrrr
-            child = cast(dict, OmegaConf.to_container(hrrr, resolve=True))
-            child.update(
-                {
-                    "_target_": "vernier.data.dataset.ZarrDataset",
-                    "path": str(jm.analysis_path),
-                    "data_vars": {"analysis_sup": list(child["data_vars"]["lr"])},
-                    "supervise": True,
-                    "normalize": True,
-                    "name": str(jm.an_residual_stats_name),
-                }
-            )
-            cfg.dataset.datasets.analysis_sup = child
-    # (c) mean-head output def on the hrrr stream (+ (d) directed isolation) — via the
-    # shared ensure_clean_hrrr_output helper (one two-pass attention mechanism).
-    ensure_clean_hrrr_output(cfg, requested_by="joint_mean")
-
-
 def _apply_token_streams_off(cfg: DictConfig) -> None:
     """``token_streams_off: [hrrr, ...]``: remove a conditioning stream from the transformer
     (its patchify node(s) and stream entry) while keeping the InputConfig, so the loader still
@@ -511,44 +291,6 @@ def _apply_dataset_children_off(cfg: DictConfig) -> None:
             children.pop(name)
 
 
-def _apply_mu_stream(cfg: DictConfig) -> None:
-    """``target_mode=mean_residual``: inject the runtime μ conditioning stream into
-    the composed EarthDiT model — a `mu` InputConfig cloned from `xt` (same size/
-    resolution interpolations: μ lives on the TARGET grid, the first hires DYNAMIC
-    conditioning stream) plus its own patchify node (xt's spatial patch, conv 3d —
-    NOT static, so phys PE treats it temporally) appended to the stream DAG. The
-    stream is never shipped by the loader; vernier.mean_residual computes + injects it
-    per batch. Runs BEFORE ``_apply_unet_size`` so a `model/size=unet` swap inherits
-    the stream (SongUNetFM channel-concats every input, upsample = cond_upsample_mode).
-    Idempotent (no-op when `mu` already exists — e.g. the validator reloading a
-    saved cfg.yaml) and a no-op for every other target_mode. `mu_dim` (top-level,
-    default 512 — the terrain-stream width) sizes the EarthDiT μ tokens."""
-    if str(cfg.get("target_mode", "")) != "mean_residual" or not cfg.get("mu_ckpt"):
-        return  # frozen-μ flavor only — the joint flavor (joint_mean.enabled) has no mu stream
-    inputs = OmegaConf.select(cfg, "model.inputs")
-    if inputs is None or "mu" in inputs or "xt" not in inputs:
-        return
-    xt = cast(dict, OmegaConf.to_container(inputs["xt"], resolve=False))  # keep ${...} unresolved
-    nodes = OmegaConf.select(cfg, "model.nodes")
-    xt_patch = [1, 1, 1]
-    if nodes is not None:
-        for node in nodes.values():
-            if node.get("type") == "patchify" and "xt" in list(node.get("inputs", []) or []):
-                xt_patch = cast(list, OmegaConf.to_container(node.patch, resolve=False))
-                break
-    with open_dict(cfg):
-        cfg.model.inputs.mu = dict(xt)  # same _target_/size/resolution as the noise stream
-        if nodes is not None and OmegaConf.select(cfg, "model.streams") is not None:
-            cfg.model.nodes.patchify_mu = {
-                "type": "patchify",
-                "inputs": ["mu"],
-                "dim": int(cfg.get("mu_dim", 512)),
-                "patch": xt_patch,
-                "conv_type": "3d",
-            }
-            cfg.model.streams = list(cfg.model.streams) + ["patchify_mu"]
-
-
 _SPLIT_SHORTHAND = re.compile(r"^(train|val|test)=([A-Za-z_][\w\-]*)$")
 
 
@@ -587,19 +329,16 @@ def load_cfg(overrides: list[str] | None = None, config_name: str = "train") -> 
     from vernier.temperature_targets import apply_temperature_targets
 
     apply_temperature_targets(cfg)
-    _apply_mu_stream(cfg)
     _apply_token_streams_off(cfg)
     _apply_dataset_children_off(cfg)
     _apply_unet_size(cfg)
     _apply_convcnp_size(cfg)
-    _apply_joint_mean(cfg)
     apply_frame_embedder(cfg)
     apply_rope_anchor(cfg)  # forecast_corrector.rope_anchor=ref → model.rope_temporal_anchor = ref_frame
     # phys_head: validate the composed recipe and expand phys_head.solver into the
     # prior.momentum_* knobs. AFTER the unet swap, so the 2pass EarthDiT-only check sees
     # the real body. `overrides` is forwarded so a deliberate CLI prior.momentum_* is
     # rejected rather than silently replaced. Idempotent (the validator reloads cfg.yaml).
-    apply_deterministic_fgn(cfg)
     apply_phys_head(cfg, overrides)
     if OmegaConf.select(cfg, "flex_joint.enabled", default=False):
         raise ValueError("FlexJoint is not supported; use ordinary FGNEarthDiT (FGN, WN3 or UCast)")
@@ -610,20 +349,13 @@ def load_cfg(overrides: list[str] | None = None, config_name: str = "train") -> 
     ):
         raise ValueError("Checkpoint means and residual-correlation regularization are not supported")
     _validate_fgn(cfg)
-    # Geometry rewrite here (not only in run()) so every entry point — trainer,
-    # validator cfg reload, bench — sees the same fine-grid model when
-    # upsample_hrrr is on (incl. joint_mean.mean_grid=fine). Idempotent.
-    _apply_upsample_hrrr(cfg)
     return cfg
 
 
 def _validate_fgn(cfg: DictConfig) -> None:
     """Validate the deliberately narrow, DiT-only FGN training recipe."""
-    from vernier.fgn_mode import validate_family
-    from vernier.models.fgn import resolve_branch_depth
     from vernier.models.member_dropout import DropoutConfig
 
-    validate_family(cfg)
     validate_wind_crps_config(cfg)
 
     fgn = cfg.get("fgn")
@@ -636,7 +368,6 @@ def _validate_fgn(cfg: DictConfig) -> None:
         raise ValueError("FGN currently requires objective=regression with the physics_mean head")
     deterministic = bool(fgn.get("deterministic", False))
     inject_noise = noise_enabled(fgn)
-    PyramidConfig.parse(fgn.get("pyramid")).validate_mode(fgn, inject_noise)
     dropout = DropoutConfig.parse(fgn.get("dropout"))
     if not deterministic and not inject_noise and (dropout.p == 0 or dropout.train == "off"):
         raise ValueError("Probabilistic FGN needs noise_enabled=true or active training dropout")
@@ -653,9 +384,6 @@ def _validate_fgn(cfg: DictConfig) -> None:
     divcurl = str(fgn.get("divcurl", "member"))
     if divcurl not in ("member", "mean"):
         raise ValueError("fgn.divcurl must be either 'member' or 'mean'")
-    struct_reduction = str(OmegaConf.select(cfg, "phys_head.struct_fc_reduction", default="l2")).lower()
-    if divcurl == "mean" and struct_reduction in {"fair_crps", "fair_energy"}:
-        raise ValueError(f"fgn.divcurl=mean is incompatible with phys_head.struct_fc_reduction={struct_reduction}")
     if not inject_noise:
         return  # No noise-specific modules or requirements in this architecture.
     mode = str(fgn.get("mode", "spatial"))
@@ -667,8 +395,6 @@ def _validate_fgn(cfg: DictConfig) -> None:
     perturbation = str(fgn.get("pert", "backbone"))
     if perturbation not in ("backbone", "pix", "both"):
         raise ValueError("fgn.pert must be 'backbone', 'pix', or 'both'")
-    branch_depth = fgn.get("branch_depth")
-    resolve_branch_depth(branch_depth, int(cfg.model.num_blocks), perturbation)
     if perturbation in ("pix", "both"):
         if not OmegaConf.select(cfg, "model.pixel_decoder"):
             raise ValueError(f"pert={perturbation} requires model.pixel_decoder")
@@ -706,67 +432,6 @@ def resolve_regression_loss(cfg) -> str:
     if kind not in ("l1", "l2"):
         raise ValueError(f"regression_loss must be l1 or l2 (aliases mae / mse), got {raw!r}")
     return kind
-
-
-def _fingerprint(t: torch.Tensor, batch_dim: int) -> list[tuple[float, float]]:
-    """Per-sample (sum, sum of squares) in float64 along ``batch_dim`` (NaNs zeroed)."""
-    x = torch.nan_to_num(t.detach().double().movedim(batch_dim, 0), nan=0.0)
-    flat = x.reshape(x.shape[0], -1)
-    return [(float(a), float(b)) for a, b in zip(flat.sum(1).tolist(), flat.square().sum(1).tolist(), strict=True)]
-
-
-def _repro_record(
-    step: int,
-    idx,
-    tensors: dict,
-    loss: torch.Tensor,
-    grad_norm: float,
-    model: torch.nn.Module,
-    distributed: bool,
-) -> dict | None:
-    """One ``trainer.repro_dump_steps`` record: every sample's global index with fingerprints of its
-    input / target / output tensors (gathered over ranks, sorted by index), the GLOBAL loss (mean of
-    rank losses = what DDP optimizes), the post-allreduce grad norm and a post-step weight checksum.
-    Returns the record on rank 0 (None elsewhere)."""
-    if idx is None:
-        return None
-    ids = [int(i) for i in torch.as_tensor(idx).reshape(-1).tolist()]
-    n = len(ids)
-    fps: dict[str, list] = {}
-    for name, item in tensors.items():
-        # an item is a tensor (batch axis inferred) or (tensor, batch axis) — ensemble outputs are (K, B, ...)
-        t, bd = item if isinstance(item, tuple) else (item, None)
-        if not torch.is_tensor(t) or t.ndim == 0:
-            continue
-        if bd is None:
-            bd = 0 if t.shape[0] == n else (1 if t.ndim > 1 and t.shape[1] == n else None)
-        if bd is not None:
-            fps[name] = _fingerprint(t, bd)
-    local = [(ids[j], {k: v[j] for k, v in fps.items()}) for j in range(n)]
-    gl = loss.detach().float().reshape(1).clone()
-    if distributed:
-        dist.all_reduce(gl, op=dist.ReduceOp.SUM)
-        gl = gl / dist.get_world_size()
-        gathered: list = [None] * dist.get_world_size()
-        dist.all_gather_object(gathered, local)
-        local = [item for part in gathered for item in part]
-        if dist.get_rank() != 0:
-            return None
-    with torch.no_grad():
-        w_sum = w_sq = 0.0
-        for p in model.parameters():  # one parameter at a time (no full fp64 copy of the model)
-            pd = p.detach().double()
-            w_sum += float(pd.sum())
-            w_sq += float(pd.square().sum())
-    local.sort(key=lambda kv: kv[0])
-    return {
-        "step": int(step),
-        "loss": float(gl.item()),
-        "grad_norm": float(grad_norm),
-        "w_sum": w_sum,
-        "w_sq": w_sq,
-        "samples": [{"idx": i, **f} for i, f in local],
-    }
 
 
 def _global_count_mean(numerator: torch.Tensor, count: torch.Tensor, distributed: bool) -> torch.Tensor:
@@ -1159,64 +824,6 @@ def station_fm_loss(v_hat, u, mask, chan_w=None, *, t=None, huber_delta=0.0, r_w
     return (se * m).sum() / m.sum().clamp(min=1.0)
 
 
-def sims_fm_loss(v_hat, u, sim_chan_mask, chan_w=None, sim_keep=None):
-    """Dense sims FM velocity term (the xt_source=sims objective): pooled over the sim
-    channels (``sim_chan_mask`` ``[1,C,1,1,1]``), optionally restricted to the random
-    observation-operator ``sim_keep`` (``[B,1,T,H,W]`` 0/1), normalized by its own
-    valid-cell count."""
-    se = (v_hat - u) ** 2
-    if chan_w is not None:
-        se = se * chan_w.view(1, -1, 1, 1, 1)
-    m = sim_chan_mask if sim_keep is None else sim_chan_mask * sim_keep
-    return (se * m).sum() / m.expand_as(se).sum().clamp(min=1.0)
-
-
-def gaussian_lowpass(x: torch.Tensor, sigma: float) -> torch.Tensor:
-    """Separable, reflect-padded Gaussian blur over the H,W axes of a ``(B,C,T,H,W)``
-    tensor (no FFT wraparound on non-periodic crops). Differentiable; ``sigma`` is in
-    pixels. The matching high-pass is ``x − gaussian_lowpass(x)``. The kernel truncates
-    at 3σ, clamped to the crop size − 1 (reflect padding requires pad < dim; the clipped
-    tail carries ~1% of the center weight, so large σ — e.g. 48 on a 144 px crop — stays
-    a faithful blur rather than an error)."""
-    b, c, t, h, w = x.shape
-    radius = max(1, min(int(round(3.0 * sigma)), h - 1, w - 1))
-    coords = torch.arange(-radius, radius + 1, device=x.device, dtype=x.dtype)
-    k = torch.exp(-(coords**2) / (2.0 * sigma * sigma))
-    k = k / k.sum()
-    xf = x.reshape(b * c * t, 1, h, w)
-    xf = F.pad(xf, (radius, radius, 0, 0), mode="reflect")
-    xf = F.conv2d(xf, k.view(1, 1, 1, -1))
-    xf = F.pad(xf, (0, 0, radius, radius), mode="reflect")
-    xf = F.conv2d(xf, k.view(1, 1, -1, 1))
-    return xf.reshape(b, c, t, h, w)
-
-
-def band_split_loss(v_hat, u, mask, wind_mask, sigma, chan_w=None, sim_keep=None):
-    """Single-stream band loss for the composite interpolant ``x1 = r_sta + HF(r_sim)`` →
-    ``(L_sta, L_sim)``.
-
-    Both terms regress toward the SAME velocity target ``u`` (consistent with the interpolant
-    — no t=1 ill-conditioning, no fabricated dense LF, no kernel fill):
-      • STATION term — masked to the sparse station cells, FULL field (all bands): pins the obs
-        LEVEL (+ sim texture) at the stations. ``r_sta`` is RAW (never low-passed), so the obs
-        is exact — no blur, no dilution.
-      • SIM term — dense (optional ``sim_keep`` observation mask): the HIGH-pass of ``(v̂,u)``
-        on the WIND channels (``wind_mask`` ``[1,C,1,1,1]``) — sims supply texture only; the LF
-        between stations is left free (generated).
-    Each term is normalized by its OWN valid-cell count."""
-    se = (v_hat - u) ** 2
-    vG, uG = gaussian_lowpass(v_hat, sigma), gaussian_lowpass(u, sigma)
-    se_sim = ((v_hat - vG) - (u - uG)) ** 2  # high-pass error (field − lowpass)
-    if chan_w is not None:
-        cw = chan_w.view(1, -1, 1, 1, 1)
-        se, se_sim = se * cw, se_sim * cw
-    sta_m = mask.float()
-    l_sta = (se * sta_m).sum() / sta_m.sum().clamp(min=1.0)  # full field, masked to stations
-    sim_m = wind_mask if sim_keep is None else wind_mask * sim_keep
-    l_sim = (se_sim * sim_m).sum() / sim_m.expand_as(se_sim).sum().clamp(min=1.0)  # high-pass, dense, wind
-    return l_sta, l_sim
-
-
 def derived_ws_loss(pred_uv, tgt_uv, hrrr_uv, mask_uv, t, spec):
     """Derived wind-SPEED coherence term (``cfg.ws``; spec from :func:`build_ws_spec`)
     → scalar tensor.
@@ -1259,52 +866,6 @@ def derived_ws_loss(pred_uv, tgt_uv, hrrr_uv, mask_uv, t, spec):
     per = se.flatten(1).sum(1) / cnt.clamp(min=1.0)  # per-sample masked mean, (m/s)²
     gate = gate * (cnt > 0).float()  # drop samples with no valid (u,v) pair
     return (per * gate).sum() / gate.sum().clamp(min=1e-8)
-
-
-def mean_delta_baseline(mean_spec, baseline_net, raw_model, x0s, batch, metadata, cond_streams, amp):
-    """Detached Δ̄ (analysis − forecast, in the an-residual z-space) for the
-    ``target_mode: mean_residual`` FM target. ``forecast`` → ``None`` (Δ̄ ≡ 0: μ =
-    raw forecast, today's residual semantics). ``analysis`` → the shipped dense
-    an−fc supervise target (oracle ceiling). ``ema``/``model`` → one ``no_grad``
-    forward of the baseline copy / live weights, fed the SAME x0 noise as the
-    training xt (in-distribution; Δ̂ is provably xt/t-invariant under
-    noise_isolation) at t=0, reading the clean mean head."""
-    b = mean_spec["baseline"]
-    if b == "forecast":
-        return None
-    if b == "analysis":
-        return batch[f"{mean_spec['an_key']}_target"].float()
-    net = baseline_net if b == "ema" else raw_model
-    keys = list(x0s)
-    t0 = torch.zeros(x0s[keys[0]].shape[0], device=x0s[keys[0]].device)
-    with torch.no_grad():
-        if amp:
-            with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
-                preds = forward_noised(net, x0s, t0, metadata, cond_streams)
-        else:
-            preds = forward_noised(net, x0s, t0, metadata, cond_streams)
-    return preds[mean_spec["n_noise"]].float()
-
-
-def sims_mu_rebase(r_sim, delta0, idx, mean_spec, gain: float = 1.0):
-    """Rebase a background(fc)-based sims residual (MODEL z-space) onto the joint
-    mean: δ_sim = g·(y_sim − U(μ̄)) = g·(y_sim − U(fc)) − g·U(s_an·Δ̄). Subtracts the
-    upsampled physical mean correction — scaled by the model residual std AND the
-    texture_gain ``g`` already baked into the shipped r_sim (to_model_z) — on the
-    sim channels only. Exact for shared-(mean, std) tables since the means cancel
-    in the difference (and the joint recipe uses const: scales, mean 0)."""
-    from vernier.data.transforms import _mean_std, _upsample_hw
-    from vernier.data.transforms import denormalize as _denorm
-
-    # idx are FM-channel positions; delta0 spans the MEAN channels — map through fm_slice.
-    sl = mean_spec.get("fm_slice")
-    didx = [sl[i] for i in idx] if sl is not None else list(idx)
-    corr = _denorm(delta0[:, didx], mean_spec["an_resid_name"], [mean_spec["variables"][i] for i in idx], dim=1)
-    corr = _upsample_hw(corr, (int(r_sim.shape[-2]), int(r_sim.shape[-1])), mean_spec["residual_mode"])
-    _m, s = _mean_std(mean_spec["resid_name"], [mean_spec["variables"][i] for i in idx])
-    out = r_sim.clone()
-    out[:, list(idx)] = r_sim[:, list(idx)] - gain * corr / torch.tensor(s, device=r_sim.device).view(1, -1, 1, 1, 1)
-    return out
 
 
 def _stream_variables(cfg: DictConfig, model) -> dict[str, list[str]]:
@@ -1410,8 +971,6 @@ def eval_flow_loss(
     loss_mult: dict | None = None,
     chan_w: dict | None = None,
     regression: bool = False,
-    mean_spec: dict | None = None,
-    mu_spec: dict | None = None,
     prior_spec: dict | None = None,
     ph_spec: dict | None = None,
 ) -> tuple[float, float, dict[str, tuple[float, float]]]:
@@ -1459,10 +1018,6 @@ def eval_flow_loss(
             else torch.arange(fallback_sample_offset, fallback_sample_offset + next(iter(targets.values())).shape[0])
         )
         fallback_sample_offset += next(iter(targets.values())).shape[0]
-        if mu_spec is not None:  # mean_residual: physical obs -> z-scored μ-residual + `mu` stream
-            from vernier.mean_residual import mean_residual_batch
-
-            mean_residual_batch(mu_spec, targets, masks, metadata, cond_streams, val=True)
         pm_fm = None
         if ph_spec is not None and ph_spec.get("objective") == "fm":
             # FM physics_mean: ONE mean solve per batch — injects the `pmean` cond stream
@@ -1497,35 +1052,6 @@ def eval_flow_loss(
                     k: torch.randn(v.shape, generator=g_fb, device=device, dtype=v.dtype) for k, v in targets.items()
                 }
                 t = torch.rand(x1.shape[0], generator=g_fb, device=device, dtype=x1.dtype)
-            if mean_spec is not None:
-                # JOINT mean-residual: rebuild the in-step target with LIVE weights
-                # (train/flow_loss tracks the training objective). See the train step.
-                from vernier.data.transforms import mean_correct, mean_residualize
-
-                primary = next(iter(targets))
-                spec_ev = (
-                    mean_spec
-                    if mean_spec["baseline"] in ("forecast", "analysis")
-                    else {**mean_spec, "baseline": "model"}
-                )
-                delta0 = mean_delta_baseline(spec_ev, None, raw_model, x0s, batch, metadata, cond_streams, amp=False)
-                mu_phys, _ = mean_correct(
-                    delta0 if delta0 is not None else 0.0,
-                    cond_streams[mean_spec["bg_stream"]].float(),
-                    variables=mean_spec["mean_variables"],
-                    an_resid_name=mean_spec["an_resid_name"],
-                    hrrr_name=mean_spec["bg_stats_name"],
-                )
-                if (sl_f := mean_spec["fm_slice"]) is not None:
-                    mu_phys = mu_phys[:, sl_f]
-                targets[primary] = mean_residualize(
-                    targets[primary].float(),
-                    masks[primary],
-                    mu_phys,
-                    variables=mean_spec["variables"],
-                    resid_name=mean_spec["resid_name"],
-                    mode=mean_spec["residual_mode"],
-                )
             t, xts, uts = joint_flow(matcher, x0s, targets, t=t)
             sup = uts
         if ph_spec is not None and ph_spec.get("objective") != "fm":
@@ -1545,7 +1071,6 @@ def eval_flow_loss(
                 if model_noise_enabled(raw_model)
                 else None,
                 dropout_context=evaluation_dropout_context(raw_model, fgn_idx, val_seed, 1, device),
-                pyramid_context=model_pyramid_context(raw_model, fgn_idx, val_seed, 1, device),
             )
             preds = list(ph_prediction.get("finals", {next(iter(targets)): ph_prediction["final_z"]}).values())
         else:
@@ -1565,17 +1090,6 @@ def eval_flow_loss(
             acc = totals.setdefault(k, [0.0, 0.0])
             acc[0] += lm.get(k, 1.0) * float(se_sum.sum())
             acc[1] += float(valid_count.sum())
-        if mean_spec is not None:
-            an_target = batch.get(f"{mean_spec['an_key']}_target")
-            if an_target is not None:
-                se_sum, valid_count = masked_mse_channel_sums(
-                    preds[mean_spec["n_noise"]].float(),
-                    an_target.float(),
-                    batch.get(f"{mean_spec['an_key']}_target_mask"),
-                )
-                acc = totals.setdefault("an", [0.0, 0.0])
-                acc[0] += mean_spec["lambda_an"] * float(se_sum.sum())
-                acc[1] += float(valid_count.sum())
     drain_loader_iter(it)
     raw_model.train()
     stats = {k: (v[0], v[1]) for k, v in totals.items()}
@@ -1644,27 +1158,6 @@ _PHYS_UNITS: dict[str, str] = {
 # → a hard crash. Below this, eval skips PSNR/SSIM/LPIPS; pooled MSE/MAE/skill + the
 # phys metrics still run. Fields ≥ this (e.g. 256px super-res) compute them as usual.
 _IMG_METRIC_MIN_PX = 64
-# Suffixes of the image/perceptual metrics emitted by `masked_sample_metrics` (mask-blind,
-# mean-of-batch-means) — used to sieve them from the pooled mse/mae in the same bundle.
-_IMG_SUFFIXES = ("psnr", "ssim", "ms_ssim", "lpips", "fwd")
-
-
-def _sims_img_keys(simg: dict[str, float], pooled: bool) -> dict[str, float]:
-    """Remap image metrics from a `masked_sample_metrics` bundle into the `val_sims/`
-    group (full-field compare vs the DENSE sim). Only ms_ssim survives the sieve
-    (2026-07-22 metric cleanup: psnr duplicates mse, ssim duplicates ms_ssim's role,
-    lpips-on-wind never informed a decision — and its net is no longer built). For a
-    single-variable sims target the redundant overall is dropped (`pooled` convention)."""
-    out: dict[str, float] = {}
-    for k, v in simg.items():
-        if k.rsplit("/", 1)[-1] != "ms_ssim":
-            continue
-        if k.count("/") == 1 and not pooled:  # "val/ms_ssim" (overall) vs "val/<var>/ms_ssim"
-            continue
-        out["val_sims/" + k.removeprefix("val/")] = v
-    return out
-
-
 # ---------------------------------------------------------------------------
 # Wind-speed-stratified metrics: physical SPEED error pooled per wind-regime
 # STRATUM (scalars, `val_wind/<axis>/wind_speed/<metric>/<Wlll-hhh>`).
@@ -2106,71 +1599,6 @@ _PROX_LABELS: dict[str, tuple[str, ...]] = {"dist": _PROX_DIST_LABELS, "reach": 
 # station-ID provider (non-mesonet ASOS / AWOS / ISD and NonFedAWOS = airport), on the same identity path as dist / reach.
 _PROX_NET_LABELS: tuple[str, ...] = ("airport", "raws", "cwop", "mesowest", "dot", "other")
 _PROX_LABELS["net"] = _PROX_NET_LABELS
-
-
-def station_network(station_id: Any) -> int:
-    """Index into :data:`_PROX_NET_LABELS` of a station ID (``Provider:native@cell`` for mesonets, native ID otherwise)."""
-    s = str(station_id)
-    if ":" not in s:
-        return 0
-    p = s.split(":", 1)[0]
-    if p == "NonFedAWOS":
-        return 0
-    if p == "RAWS":
-        return 1
-    if p == "APRSWXNET":
-        return 2
-    if p == "MesoWest":
-        return 3
-    if p.endswith("DOT") or p in {"ITD", "KYTC-RWIS", "NEDOR", "CO_E-470"}:
-        return 4
-    return 5
-
-
-def trainprox_bands(train_xy: Any, eval_xy: Any) -> tuple[Any, Any, Any, Any]:
-    """``(dist_band, reach_band, d_euc_km, d_cheb_km)`` per eval station from its distance to the
-    nearest train station (projected metres in, int64 band ids out)."""
-    import numpy as np
-    from scipy.spatial import cKDTree
-
-    tree = cKDTree(np.asarray(train_xy, dtype=np.float64))
-    xy = np.asarray(eval_xy, dtype=np.float64)
-    d_e = tree.query(xy, p=2)[0] / 1000.0
-    d_c = tree.query(xy, p=np.inf)[0] / 1000.0
-    dist = np.digitize(d_e, np.asarray(_PROX_DIST_EDGES_KM[1:]), right=False).astype(np.int64)
-    reach = np.digitize(d_c, np.asarray(_PROX_REACH_KM), right=True).astype(np.int64)  # <= edge stays inside
-    return dist, reach, d_e, d_c
-
-
-def build_trainprox_strat(cfg: DictConfig, min_count: float) -> dict | None:
-    """The ``trainprox_strat`` spec :func:`eval_sample_metrics` consumes: per raw station position
-    (the ``stations_sid`` identity space), the eval split station's ``dist`` / ``reach`` band
-    (−1 for stations outside the eval split)."""
-    raise NotImplementedError(
-        "val.trainprox_strat needs the train and evaluation station coordinates (the station catalogue), "
-        "which a materialized release does not hold"
-    )
-
-
-def trainprox_strat_ids(
-    sid: torch.Tensor, yx: torch.Tensor, spec: dict, shape: tuple[int, int, int, int]
-) -> dict[str, torch.Tensor]:
-    """``{axis: (B, 1, T, H, W) int64 band ids}`` placed at each station's cell from the batch's
-    post-crop identity pair ``sid`` ``(B, N)`` / ``yx`` ``(B, N, 2)``; every other cell −1."""
-    b, t, h, w = shape
-    sid = sid.long()
-    yx = yx.long()
-    ok = (sid >= 0) & (yx[..., 0] >= 0) & (yx[..., 0] < h) & (yx[..., 1] >= 0) & (yx[..., 1] < w)
-    flat = (yx[..., 0] * w + yx[..., 1]).clamp(0, h * w - 1)
-    bi = torch.arange(b, device=sid.device).unsqueeze(1).expand_as(sid)
-    out: dict[str, torch.Tensor] = {}
-    for ax, lut in spec["lut"].items():
-        band = lut.to(sid.device)[sid.clamp_min(0)]
-        sel = ok & (band >= 0)
-        g = torch.full((b, h * w), -1, dtype=torch.long, device=sid.device)
-        g[bi[sel], flat[sel]] = band[sel]
-        out[ax] = g.view(b, 1, 1, h, w).expand(b, 1, t, h, w)
-    return out
 
 
 def _scalar_bucket_ids(x: torch.Tensor, edges: tuple[float, ...]) -> torch.Tensor:
@@ -2793,69 +2221,6 @@ def _crop_offset(v) -> tuple[int, int]:
 
 
 @torch.no_grad()
-def decoder_impulse_response(
-    decoder: torch.nn.Module,
-    tokens: torch.Tensor,
-    skip: torch.Tensor | None,
-    rel: float = 0.5,
-    n_dir: int = 4,
-    seed: int = 0,
-) -> dict:
-    """How far one token reaches in the decoded field: perturb the token at a few grid positions
-    along random directions (``rel`` x that token's norm) and record the change in the output.
-    Returns per position the batch/direction-mean |Δout| map (C, H, W) and one signed example."""
-    g = torch.Generator(device="cpu").manual_seed(seed)
-    base = decoder(tokens, skip)
-    _b, d, _t, nh, nw = tokens.shape
-    pos = [
-        (nh // 2, nw // 2),
-        (nh // 4, nw // 4),
-        (3 * nh // 4, 3 * nw // 4),
-        (nh // 4, 3 * nw // 4),
-        (3 * nh // 4, nw // 4),
-    ]
-    out: dict = {"positions": pos, "patch": int(getattr(decoder, "patch", 0)), "abs": [], "signed": []}
-    for pi, pj in pos:
-        acc = torch.zeros_like(base[0, :, 0], dtype=torch.float32)
-        signed = None
-        for k in range(n_dir):
-            u = torch.randn(d, generator=g).to(tokens.device, tokens.dtype)
-            u = u / u.norm()
-            tok = tokens.clone()
-            nrm = tokens[:, :, :, pi, pj].norm(dim=1, keepdim=True)  # (B, 1, T)
-            tok[:, :, :, pi, pj] += rel * nrm * u.view(1, d, 1)
-            dlt = (decoder(tok, skip) - base).float()  # (B, C, T, H, W)
-            acc += dlt.abs().mean(dim=(0, 2))
-            if k == 0:
-                signed = dlt[0, :, 0].cpu()
-        out["abs"].append((acc / n_dir).cpu())
-        out["signed"].append(signed)
-    return out
-
-
-@torch.no_grad()
-def _diag_weather(cond_streams: dict, metadata: dict, bg_stream: str, bg_stats_name: str, var_names: list[str]) -> dict:
-    """Weather covariates for the internals dump, per sample: the residual background (the HRRR
-    forecast/analysis) in PHYSICAL units at its own grid (``bg``, ``(B, C, H_bg, W_bg)``, first frame,
-    ``bg_vars``), the tile mean of every ``hrrr_cond`` channel (z-space, ``(B, C)``), and the
-    ``hour`` / ``doy`` / ``lead_hour`` metadata when present."""
-    from vernier.data.transforms import denormalize
-
-    out: dict = {"bg_vars": list(var_names)}
-    bg = cond_streams.get(bg_stream)
-    if bg is not None and bg.ndim == 5 and bg.shape[1] == len(var_names):
-        out["bg"] = denormalize(bg[:, :, 0].float(), bg_stats_name, list(var_names), dim=1).cpu().half()
-    hc = cond_streams.get("hrrr_cond")
-    if hc is not None and hc.ndim == 5:
-        out["hrrr_cond_mean"] = hc.float().mean(dim=(2, 3, 4)).cpu()
-    for k in ("hour", "doy", "lead_hour"):
-        v = metadata.get(k)
-        if isinstance(v, torch.Tensor) and v.numel():
-            out[k] = v.detach().cpu()
-    return out
-
-
-@torch.no_grad()
 def decoder_internals(decoder, tokens: torch.Tensor, skip: torch.Tensor | None) -> dict | None:
     """The CovariateDecoder's terms for one batch (fp16, CPU, ``(B*T, ·, H, W)``): ``c``, ``aphi``,
     ``gpf``, ``g``, ``a_rms``, ``phi``, ``prior_fine``, plus two static summaries — ``terrain`` (the
@@ -2877,28 +2242,6 @@ def decoder_internals(decoder, tokens: torch.Tensor, skip: torch.Tensor | None) 
     return out
 
 
-def coarsen_bicubic_hw(x: torch.Tensor, block_px: int) -> torch.Tensor:
-    """Average ``x`` over the last two axes onto a grid of ``block_px`` x ``block_px`` cells, then bicubic-interpolate back to the
-    original grid (the coarse-model analogue: the same treatment the 3 km HRRR background gets). The field is mirror-padded to a
-    multiple of the block (split evenly on both sides), so every coarse cell is a full block; the output is cropped back. NaN
-    cells are zero-filled for the averaging and stay NaN. ``block_px <= 1`` returns ``x`` unchanged."""
-    if block_px <= 1:
-        return x
-    import torch.nn.functional as _F
-
-    h, w = int(x.shape[-2]), int(x.shape[-1])
-    ph, pw = (-h) % block_px, (-w) % block_px
-    t, lft = ph // 2, pw // 2
-    y = torch.nan_to_num(x.float()).reshape(-1, 1, h, w)
-    if ph or pw:
-        y = _F.pad(y, (lft, pw - lft, t, ph - t), mode="reflect")
-    hp, wp = h + ph, w + pw
-    c = _F.avg_pool2d(y, kernel_size=block_px, stride=block_px)
-    y = _F.interpolate(c, size=(hp, wp), mode="bicubic", align_corners=False)[..., t : t + h, lft : lft + w]
-    y = y.reshape(x.shape)
-    return torch.where(torch.isnan(x), x, y.to(x.dtype))
-
-
 @torch.no_grad()
 def eval_sample_metrics(
     raw_model,
@@ -2908,8 +2251,6 @@ def eval_sample_metrics(
     nfe: int,
     max_batches: int | None = None,
     var_names: list[str] | None = None,
-    lpips_fn=None,
-    image_metrics: bool = True,
     val_seed: int = 1234,
     target_mode: str = "absolute",
     residual_mode: str = "nearest",
@@ -2921,16 +2262,10 @@ def eval_sample_metrics(
     denormalize: bool = False,
     crps_members: int = 0,
     member_batch: int = 0,
-    normals_spec: dict | None = None,
-    sims_spec: dict | None = None,
-    ms_ssim_levels: int | None = None,
     regression: bool = False,
     lead_time: bool = False,
-    an_baseline_key: str | None = None,
     struct_bands: list[tuple[float, float]] | None = None,
     struct_res_m: float = 100.0,
-    mean_spec: dict | None = None,
-    mu_spec: dict | None = None,
     prior_spec: dict | None = None,
     ph_spec: dict | None = None,
     station_subset: Any = None,
@@ -2938,19 +2273,14 @@ def eval_sample_metrics(
     chan_w: dict | None = None,
     energy_cfg: DictConfig | None = None,
     wind_strat: dict | None = None,
-    thermo_strat: dict | None = None,
     terrain_strat: dict | None = None,
     landcover_strat: dict | None = None,
-    trainprox_strat: dict | None = None,
     wind_dir: dict | None = None,
     score_prior: str | None = None,
-    diag: dict | None = None,
     exact_bg: bool = False,
     prior_exact_bg: bool = False,
-    band_skill: bool = False,
     smooth_res_m: float = 100.0,
     coarsen_m: float = 0.0,
-    struct_strata: bool = False,
     struct_members: bool = False,
     energy_phys: bool = False,
     spec_diag: bool = False,
@@ -2997,7 +2327,7 @@ def eval_sample_metrics(
       ``True`` → **physical** units (K, m/s); image metrics are skipped there
       ([-1,1] assumption). Physical units are otherwise a viz-only concern
       (``render_val_samples`` always renders physical)."""
-    from vernier.data.transforms import _upsample_hw, mean_correct, mean_residualize, normalize_like, residual_to_absolute
+    from vernier.data.transforms import _upsample_hw, normalize_like, residual_to_absolute
     from vernier.data.transforms import denormalize as _denorm
 
     # Offline crop evaluation can score prefixes of one generated ensemble (val.score_members /
@@ -3018,15 +2348,7 @@ def eval_sample_metrics(
     g = torch.Generator(device=device).manual_seed(val_seed)  # fallback (dummy path, no idx)
     multi_temp = ph_spec is not None and (ph_spec.get("temperature") or {}).get("mode") == "multi_xt"
     recon_vars = ["u10", "v10", "t2m", "td"] if multi_temp else (var_names or ["t2m", "td", "u10", "v10"])
-    # Physical units break PSNR/SSIM/LPIPS ([-1,1] assumption); skip them there.
-    img_metrics = image_metrics and not denormalize
-    # mean_residual is residual-like everywhere below. TWO μ flavors share the mode
-    # (mutually exclusive): the JOINT mean head — the per-batch block swaps the funnel
-    # background to μ̃ (z-scored) and the target to the in-step residual — and the
-    # FROZEN regressor (mu_spec) — the per-batch μ field (physical) rides `_mu_cell`
-    # and replaces the background below with hrrr_normalized=False.
-    resid_like = target_mode in ("residual", "mean_residual")
-    _mu_cell: dict[str, torch.Tensor | None] = {"abs": None}
+    resid_like = target_mode == "residual"
     # exact_bg (val.exact_bg / hrrr_registered): the batch's `bg_lift` — the baseline the loader
     # ACTUALLY subtracted to form the residual target (physical, target grid) — replaces a second
     # upsample of the cropped coarse stream for de-residualizing obs / predictions and as the
@@ -3036,12 +2358,9 @@ def eval_sample_metrics(
 
     def _bg(hrrr: torch.Tensor | None) -> tuple[torch.Tensor | None, bool]:
         """(background, background-is-z-scored) for the de-residualization: the exact loader
-        baseline when exact_bg, else the frozen-μ field (already physical) when it rode this
-        batch, else the z-scored conditioner (which the joint flavor has already swapped to μ̃)."""
+        baseline when exact_bg, else the z-scored conditioner."""
         if _exact_cell["abs"] is not None:
             return _exact_cell["abs"], False
-        if _mu_cell["abs"] is not None:
-            return _mu_cell["abs"], False
         return hrrr, True
 
     def _to_eval_space(t: torch.Tensor, hrrr: torch.Tensor | None) -> torch.Tensor:
@@ -3231,14 +2550,9 @@ def eval_sample_metrics(
 
     wd_on = bool(wind_dir and wind_dir.get("enabled", True) and ((not resid_like) or de_residualize))
     wd_min = float(wind_dir.get("min_speed", DIR_MIN_OBS_SPEED)) if wind_dir else DIR_MIN_OBS_SPEED
-    # Thermo (t2m / td) stratification — same gate logic as wind: physical ABSOLUTE units
-    # are required, so a residual target needs de_residualize + a background.
-    ts_on = bool(thermo_strat and thermo_strat.get("enabled", True) and ((not resid_like) or de_residualize))
-    ts_axes = tuple(thermo_strat.get("axes", ("bg", "obs"))) if thermo_strat else ()
     # Terrain (elevation-anomaly) stratification — same physical-units gate; single `dh` axis.
     tr_on = bool(terrain_strat and terrain_strat.get("enabled", True) and ((not resid_like) or de_residualize))
     lc_on = bool(landcover_strat and landcover_strat.get("enabled", True) and ((not resid_like) or de_residualize))
-    tp_on = bool(trainprox_strat and trainprox_strat.get("enabled", True) and ((not resid_like) or de_residualize))
 
     def _accum_wind(
         axis: str,
@@ -3290,10 +2604,6 @@ def eval_sample_metrics(
         for vn in recon_vars:
             struct_groups.append([recon_vars.index(vn)])
             struct_gnames.append(vn)
-
-    # Physical-space sims matching monitor (mean_residual phys-only): the val twin
-    # of the train div/curl matching term, availability-masked.
-    _cd_op = CurlDivLoss().to(device) if (sims_spec is not None and sims_spec.get("space") == "physical") else None
 
     # val/test `stations/{unique,hours}` exposure over THIS pass (one full loader
     # iteration) — mirrors the train-loop counters (vernier/train.py's main loop) but
@@ -3384,8 +2694,6 @@ def eval_sample_metrics(
     for bi, batch in enumerate(tqdm(it, desc="val-sample", colour="magenta", position=1, leave=False)):
         if max_batches is not None and bi >= max_batches:
             break
-        if diag is not None and bi >= int(diag.get("batches", 8)):
-            break
         if prog_path is not None and since_save >= prog_every:
             _exp_flush()  # before the progress save: a kill between the two only duplicates rows
             _prog_save()  # the accumulators hold exactly the samples in prog_done here (top of the loop)
@@ -3432,15 +2740,6 @@ def eval_sample_metrics(
             # conditions on the SAME `pmean` stream. It also serves the prior baseline
             # and the as-mean member add-back (_rp below) — no second solve.
             pm_val = phys_mean_cond(ph_spec, batch, cond_streams)
-        # mean_residual: frozen-μ forward on the UNTILED batch (reused for every CRPS
-        # member below), target rewritten physical→z-residual with the station mask
-        # (the target must match training).
-        mu_abs: torch.Tensor | None = None
-        if mu_spec is not None:
-            from vernier.mean_residual import mean_residual_batch
-
-            mu_abs = mean_residual_batch(mu_spec, targets, masks, metadata, cond_streams, val=True)
-        _mu_cell["abs"] = mu_abs
         x1 = targets[primary]
         # Pack the deterministic sample (member 0 — noise/metrics bit-identical to the
         # old single pass) AND every CRPS member into ONE batched euler_sample: stack
@@ -3498,39 +2797,18 @@ def eval_sample_metrics(
                 if model_noise_enabled(raw_model)
                 else None,
                 dropout_context=evaluation_dropout_context(raw_model, fgn_idx, val_seed, E, device),
-                pyramid_context=model_pyramid_context(raw_model, fgn_idx, val_seed, E, device),
                 corrections_out=ph_corr,
             )
             if ph_spec is not None and ph_spec.get("objective") != "fm"
             else (regress_predict if regression else euler_sample)
         )
         clean_harvest: list[torch.Tensor] = []  # joint-mean Δ̂, harvested from the first euler forward
-        _diag_hook = None
         _cds_d = getattr(raw_model, "conv_decoders", None)
         # val.diag.internals: capture the decoder inputs on every dumped batch (the last forward
         # wins = the delivered prediction) and dump the covariate decoder's terms (see below).
         _want_int = (
-            diag is not None
-            and bool(diag.get("internals"))
-            and bi < int(diag.get("batches", 8))
-            and _cds_d is not None
-            and len(_cds_d) > 0
-            and hasattr(_cds_d[0], "components")
+            False
         )
-        if (
-            diag is not None
-            and (_want_int or (diag.get("impulse") and bi == 0))
-            and _cds_d is not None
-            and len(_cds_d) > 0
-        ):
-
-            def _cap(_m, args, _o):  # the decoder's inputs: tokens (B, dim, T, nH, nW) and the 100 m skip
-                diag["_dec_in"] = (
-                    args[0].detach(),
-                    args[1].detach() if len(args) > 1 and args[1] is not None else None,
-                )
-
-            _diag_hook = _cds_d[0].register_forward_hook(_cap)
         if prediction_provider is not None:
             # Searchlight / nested prefix scoring: the fields come from outside (already sampled); a
             # provider may also hand back the network's own corrections as a (fields, corrections) pair.
@@ -3605,13 +2883,6 @@ def eval_sample_metrics(
         # Keep the raw predictions before the prior / as-mean / multi-temperature transforms below:
         # the nested prefix scorer (score_members) applies those exactly once itself.
         cached_predictions = (gens_all, dict(ph_corr)) if nested_kwargs is not None and do_crps else None
-        if _diag_hook is not None and diag is not None and _cds_d is not None:
-            _diag_hook.remove()
-            if "_dec_in" in diag and _want_int:
-                diag["_internals"] = decoder_internals(_cds_d[0], *diag["_dec_in"])
-            if "_dec_in" in diag and diag.get("impulse") and bi == 0:
-                diag["impulse_out"] = decoder_impulse_response(_cds_d[0], *diag["_dec_in"])
-            diag.pop("_dec_in", None)
         if fgn_ensemble:
             member_gens = [{k: gens_all[k][m] for k in gens_all} for m in range(E)]
         else:
@@ -3713,9 +2984,6 @@ def eval_sample_metrics(
                 # the prior was built on the re-lifted background but would be de-residualized on bg_lift
                 raise ValueError("val.score_prior with val.exact_bg needs hrrr_registered (the prior's own baseline)")
             _sp = _rp
-            if score_prior == "lowpass":
-                _b, _c, _t, _h, _w = _rp.shape
-                _sp = atrous_bands(_rp.reshape(_b * _c * _t, 1, _h, _w), 2)[-1].reshape(_b, _c, _t, _h, _w)
             for _mg in member_gens:
                 _mg[primary] = _sp
             gen_fe = gen_fe_total = _sp
@@ -3738,22 +3006,6 @@ def eval_sample_metrics(
                 for _ci in range(min(int(_tot.shape[0]), len(recon_vars))):
                     if float(_tot[_ci]) > 0:
                         _add(f"val_ens/{recon_vars[_ci]}/spread_local_frac", float(_loc[_ci]), float(_tot[_ci]))
-        if diag is not None:
-            # Raw correction Δ (model z-space; under as-mean = obs − prior) + the prior residual, per
-            # fixed val index, so shifted-crop passes can be matched sample by sample.
-            diag.setdefault("out", []).append(
-                {
-                    "bi": bi,
-                    "idx": idx.detach().cpu() if torch.is_tensor(idx) else None,
-                    "delta": gen_fe_total.detach().float().cpu().half(),
-                    "prior": _rp.detach().float().cpu().half() if _rp is not None else None,
-                    "mask": masks[primary].detach().cpu().bool(),
-                    "internals": diag.pop("_internals", None),
-                    "weather": _diag_weather(cond_streams, metadata, bg_stream, bg_stats_name, recon_vars)
-                    if diag.get("internals")
-                    else None,
-                }
-            )
         gens = member_gens[0]  # member 0 == the old single-sample draw (pointwise/image metrics unchanged)
         # FiLM decoder diagnostic: the ConvTokenDecoder's film branch records, on its last
         # forward, the RMS of the multiplicative term tanh(gamma) * x and of the additive term
@@ -3780,8 +3032,6 @@ def eval_sample_metrics(
             hrrr = select_frames(hrrr, int(gen.shape[-3]), ref_frame)
         mask = masks[primary]
         _exact_cell["abs"] = None
-        if exact_bg and (mean_spec is not None or mu_spec is not None):
-            raise ValueError("exact_bg is not supported with the joint-mean / frozen-mu (mean_residual) recipes")
         if exact_bg and resid_like:
             _eb = batch.get("bg_lift")
             if not isinstance(_eb, torch.Tensor):
@@ -3800,50 +3050,8 @@ def eval_sample_metrics(
         # product U(μ) + s·r̂. val/hrrr/* stays on the raw forecast (cross-run
         # comparable); the deterministic product's own metrics are the val_mean/*
         # per-head breakout (both μ flavors, unified 2026-07-23).
-        mu_z_ev: torch.Tensor | None = None
         hrrr_raw = hrrr
         hrrr_full = hrrr  # full mean-variable channel set (uv master: 4ch); funnels below use FM slices
-        sl_m = mean_spec["fm_slice"] if mean_spec is not None else None
-        if mean_spec is not None and clean_harvest and hrrr is not None:
-            delta_ev = clean_harvest[0][:B_sub].float()  # xt/t-invariant ⇒ identical across members
-            mu_phys_ev, mu_z_ev = mean_correct(
-                delta_ev,
-                hrrr,  # still the full/raw background here (reassigned to μ̃ just below)
-                variables=mean_spec["mean_variables"],
-                an_resid_name=mean_spec["an_resid_name"],
-                hrrr_name=bg_stats_name,
-            )
-            if sl_m is not None:
-                mu_phys_ev, mu_z_ev = mu_phys_ev[:, sl_m], mu_z_ev[:, sl_m]
-            hrrr = mu_z_ev
-            targets[primary] = mean_residualize(
-                targets[primary].float(),
-                mask,
-                mu_phys_ev,
-                variables=recon_vars,
-                resid_name=residual_stats_name,
-                mode=residual_mode,
-            )
-            x1 = targets[primary]
-        if sl_m is not None:  # FM ⊂ mean vars: every funnel/baseline below sees FM channels only
-            if hrrr_raw is not None:
-                hrrr_raw = hrrr_raw[:, sl_m]
-            if hrrr is not None and mu_z_ev is None:
-                hrrr = hrrr[:, sl_m]
-        if coarsen_m > 0:
-            # Spatial smoothing sensitivity (owner 2026-11-18; rescore-only): every metric below scores the prediction after
-            # val.coarsen_m (average onto coarse cells of that size, bicubic back to the grid), in PHYSICAL units (u10 / v10 as components, so speed and direction follow). _to_phys is
-            # affine in the model tensor, so the smoothed field maps back exactly: t' = t + (S(p) - p) / a.
-            # Placed AFTER this batch's exact background (_exact_cell) and frame selection are set: _to_phys reads them, and
-            # before 2026-11-19 it read the PREVIOUS batch's background (wrong field; crashed on a smaller last batch).
-            _p0 = _to_phys(gen.float(), hrrr)
-            _a = _to_phys(gen.float() + 1.0, hrrr) - _p0
-            _blk = int(round(float(coarsen_m) / float(smooth_res_m)))
-            if abs(_blk * float(smooth_res_m) - float(coarsen_m)) > 1e-6:
-                raise ValueError(f"val.coarsen_m={coarsen_m} must be a multiple of the {smooth_res_m} m grid")
-            _ps = coarsen_bicubic_hw(_p0, _blk)
-            gen = (gen.float() + (_ps - _p0) / torch.where(_a.abs() > 1e-12, _a, torch.ones_like(_a))).to(gen.dtype)
-            gens[primary] = gen
         # The raw background in physical units on the target grid, computed once per batch:
         # the hrrr skill baseline, val_hrrr/*, the derived-speed background, the wind / thermo /
         # terrain strata and the per-head fc baseline all read this same field.
@@ -3864,13 +3072,6 @@ def eval_sample_metrics(
             se, ae, _e, cnt = masked_error_sums(gens[k].float(), targets[k].float(), masks[k])
             _add(f"val/{k}/mse", se, cnt)
             _add(f"val/{k}/mae", ae, cnt)
-            if normals_spec is not None and normals_spec["stream"] == k:
-                # Derived-normals fidelity: decode generated + true elevation with
-                # the same operator (operator-consistent, unit-norm bounded).
-                dec = normals_spec["decode"]
-                se, ae, _e, cnt = masked_error_sums(dec(gens[k].float()), dec(targets[k].float()))
-                _add(f"val/{k}/normals/mse", se, cnt)
-                _add(f"val/{k}/normals/mae", ae, cnt)
         # Pooled pointwise: prediction (+ per-var bias) and the just-use-background baseline.
         _accum_pointwise("val/", pred_e, obs_e, mask, with_bias=True)
         _accum_lead("", pred_e, obs_e, mask)
@@ -3906,62 +3107,10 @@ def eval_sample_metrics(
         # under diag/an_missing_frac.
         an_src = an_ok = None
         base_an = mask_an = None
-        if an_baseline_key is not None and (an := batch.get(an_baseline_key)) is not None:
-            # A multi-hour coarse window ships the an_ref child at every valid hour; the
-            # single-frame prediction is scored against its reference frame (like the hrrr bg).
-            from vernier.data.fm_loader import select_frames
-
-            _ref_an = prior_spec.get("ref_frame") if prior_spec is not None else ref_frame
-            an_src = select_frames(an.float(), int(gen.shape[-3]), _ref_an)
-            if (an_m2 := batch.get(f"{an_baseline_key}_mask")) is not None:
-                an_m2 = select_frames(an_m2, int(gen.shape[-3]), _ref_an)
-                an_ok = an_m2.flatten(-2).all(-1)[..., None, None]  # (B,C,T,1,1) plane validity
-        elif (
-            mean_spec is not None
-            and hrrr_full is not None
-            and (an_t := batch.get(f"{mean_spec['an_key']}_target")) is not None
-        ):
-            _, an_src = mean_correct(
-                an_t.float(),
-                hrrr_full,
-                variables=mean_spec["mean_variables"],
-                an_resid_name=mean_spec["an_resid_name"],
-                hrrr_name=bg_stats_name,
-                mode=residual_mode,
-            )
-            if (an_m2 := batch.get(f"{mean_spec['an_key']}_target_mask")) is not None:
-                an_ok = an_m2.flatten(-2).all(-1)[..., None, None]
-        if sl_m is not None and an_src is not None and mean_spec is not None:
-            an_src = an_src[:, sl_m]
-            if an_ok is not None and an_ok.shape[1] == len(mean_spec["mean_variables"]):
-                an_ok = an_ok[:, sl_m]
         if an_ok is not None:
             _add("diag/an_missing_frac", float((~an_ok).sum()), float(an_ok.numel()))
         # the analysis reference in physical units, likewise once per batch
         an_raw_p = _bg_phys(an_src, hw_g) if an_src is not None else None
-        if an_baseline_key is not None and batch.get(f"{an_baseline_key}_lift") is not None:
-            an_raw_p = batch[f"{an_baseline_key}_lift"].float()  # Searchlight ships the lifted analysis itself
-        if prior_exact_bg and an_src is not None and an_baseline_key is not None:
-            # hrrr_registered: lift the analysis with its registered halo, like bg_lift
-            # (hrrr_lift: single_step: read its `_fine` field, already on the target grid).
-            _anf = batch.get(f"{an_baseline_key}_fine")
-            _anh = batch.get(f"{an_baseline_key}_halo")
-            if isinstance(_anf, torch.Tensor) or isinstance(_anh, torch.Tensor):
-                if isinstance(_anf, torch.Tensor):
-                    if tuple(_anf.shape[-2:]) != tuple(hw_g):
-                        raise ValueError(f"{an_baseline_key}_fine is {tuple(_anf.shape[-2:])}, scored grid is {hw_g}")
-                    an_raw_p = _anf.float()[:, : len(recon_vars)]
-                elif isinstance(_anh, torch.Tensor):
-                    from vernier.data.transforms import lift_halo
-
-                    _halo = (int(_anh.shape[-1]) - int(an_src.shape[-1])) // 2
-                    an_raw_p = lift_halo(_anh.float()[:, : len(recon_vars)], _halo, hw_g, residual_mode)
-                # The halo patch ships the whole multi-hour window: score its reference frame, like an_src.
-                from vernier.data.fm_loader import select_frames
-
-                _ref = prior_spec.get("ref_frame") if prior_spec is not None else ref_frame
-                if an_raw_p is not None:
-                    an_raw_p = select_frames(an_raw_p, int(gen.shape[-3]), _ref)
         if an_raw_p is not None:
             base_an = _phys_to_eval(an_raw_p)
             mask_an = mask if an_ok is None else (an_ok if mask is None else mask.bool() & an_ok)
@@ -4011,23 +3160,8 @@ def eval_sample_metrics(
                 _add(key, num, count)
         # val.band_skill fields (base / full / upto / only / drop), built once per batch and shared by
         # the pointwise band skill, the per-band struct corr and the band x strata pools below.
-        _band_fields: list[tuple[str, torch.Tensor]] | None = None
         # (family, labels, per-cell stratum ids, variables) registered by each strata ladder below.
         _band_strata: list[tuple[str, tuple[str, ...], torch.Tensor, tuple[str, ...]]] = []
-        if (
-            band_skill
-            and mask is not None
-            and bg_raw_p is not None
-            and min(gen_phys.shape[-2:]) > 2 ** (len(BAND_NAMES))
-        ):
-            _band_fields = band_variant_fields(gen_phys, bg_raw_p)
-            # val.band_skill: which scales of the correction (prediction - HRRR baseline) the stations
-            # confirm — per band "only" / "drop" / "upto", physical units, skill vs val_band/base.
-            for _k, (_se, _ae, _cnt) in band_skill_sums(
-                gen_phys, obs_phys, bg_raw_p, mask, list(recon_vars), fields=_band_fields
-            ).items():
-                _add(f"val_band/{_k}/mse", _se, _cnt)
-                _add(f"val_band/{_k}/mae", _ae, _cnt)
         _accum_lead("", gen_phys, obs_phys, mask, phys=True)  # public per-lead mae: PHYSICAL units
         # Public bicubic-HRRR baseline in physical units at the same station cells:
         # val_hrrr/<var>/phys/{mae,mse,corr,std_ratio} — the raw forecast scored exactly like the
@@ -4287,31 +3421,6 @@ def eval_sample_metrics(
         # pred − obs in K per variable at station cells; strata from the raw HRRR background
         # (`bg`) or the observation (`obs`), bucketed in °C. Same station-mask and background
         # requirements as the wind family above.
-        _ts_ok = ts_on and mask is not None and ((not resid_like) or _bg(hrrr)[0] is not None)
-        if _ts_ok:
-            _pvm = mask.shape[1] == gen_phys.shape[1]
-            _bg_all = bg_raw_p if "bg" in ts_axes else None
-            for _vn in _THERMO_STRATA:
-                if _vn not in recon_vars:
-                    continue
-                _i = recon_vars.index(_vn)
-                _edges, _labels, _ = _THERMO_STRATA[_vn]
-                p_v, o_v = gen_phys[:, _i : _i + 1].float(), obs_phys[:, _i : _i + 1].float()
-                m_v = (mask[:, _i : _i + 1] if _pvm else mask[:, :1]).bool()
-                if _bg_all is not None:
-                    b_v = _bg_all[:, _i : _i + 1].float()
-                    ids_bg = _scalar_bucket_ids(b_v - 273.15, _edges)
-                    _band_strata.append(("thermo_bg", _labels, ids_bg, (_vn,)))
-                    accum_scalar_strata(_add, f"{_THERMO_NS}/bg/{_vn}", _labels, ids_bg, p_v, o_v, m_v)
-                    accum_scalar_strata(_add, f"{_THERMO_NS}/bg/{_vn}", _labels, ids_bg, b_v, o_v, m_v, tag="hrrr/")
-                if "obs" in ts_axes:  # model + raw-HRRR errors in bins of the OBSERVED value (as the wind obs axis)
-                    ids_obs = _scalar_bucket_ids(o_v - 273.15, _edges)
-                    accum_scalar_strata(_add, f"{_THERMO_NS}/obs/{_vn}", _labels, ids_obs, p_v, o_v, m_v)
-                    if bg_raw_p is not None:
-                        b_o = bg_raw_p[:, _i : _i + 1].float()
-                        accum_scalar_strata(
-                            _add, f"{_THERMO_NS}/obs/{_vn}", _labels, ids_obs, b_o, o_v, m_v, tag="hrrr/"
-                        )
         # TERRAIN STRATIFICATION (val_terrain/dh/*; see the _DH_EDGES_M block). Signed physical
         # error of EVERY predicted variable (+ the derived wind speed) at station cells, pooled
         # by the cell's elevation anomaly from the static terrain field; the raw background
@@ -4379,67 +3488,10 @@ def eval_sample_metrics(
         # upto / only fields pooled by the SAME per-cell strata ids as the ladders above, so per
         # stratum skill = 1 - mse(kind) / mse(base) (full == the ladder's own skill_fc). The drop
         # variants are left out (they mirror only); u10 / v10 are scored as wind speed only.
-        if _band_fields is not None and _band_strata and mask is not None:
-            _pvm_b = mask.shape[1] == gen_phys.shape[1]
-            s_obs_b = wind_speed_of(obs_phys, recon_vars)
-            m_ws_b = wind_speed_mask(mask, recon_vars) if s_obs_b is not None else None
-            for _kind, _fld in _band_fields:
-                if _kind.startswith("drop/"):
-                    continue
-                s_fld = wind_speed_of(_fld, recon_vars) if s_obs_b is not None else None
-                for _fam, _labels_b, _ids_b, _vns in _band_strata:
-                    for _vn in _vns:
-                        if _vn == _WS_VAR:
-                            if s_fld is None or s_obs_b is None:
-                                continue
-                            p_v, o_v, m_v = s_fld, s_obs_b, m_ws_b
-                        elif _vn in recon_vars:
-                            _i = recon_vars.index(_vn)
-                            p_v, o_v = _fld[:, _i : _i + 1], obs_phys[:, _i : _i + 1].float()
-                            m_v = (mask[:, _i : _i + 1] if _pvm_b else mask[:, :1]).bool()
-                        else:
-                            continue
-                        accum_scalar_strata(
-                            _add, f"val_band_strata/{_fam}/{_kind}/{_vn}", _labels_b, _ids_b, p_v, o_v, m_v
-                        )
         # DISTANCE-TO-TRAIN STRATIFICATION (val_trainprox/<dist|reach>/*; see _TRAINPROX_NS). Bands
         # ride the batch's post-crop station identities, so the sample list is unchanged; scored
         # station cells that carry no identity are counted in val_trainprox/unassigned_frac.
-        _tp_ok = tp_on and mask is not None and ((not resid_like) or _bg(hrrr)[0] is not None)
         _tp_sid, _tp_yx = batch.get("stations_sid"), batch.get("stations_yx")
-        if _tp_ok and _tp_sid is not None and _tp_yx is not None and int(_tp_sid.shape[0]) == int(gen.shape[0]):
-            assert trainprox_strat is not None  # tp_on implies a spec
-            _shape_t = (int(gen.shape[0]), int(gen.shape[2]), int(gen.shape[-2]), int(gen.shape[-1]))
-            ids_tp = trainprox_strat_ids(_tp_sid.to(gen.device), _tp_yx.to(gen.device), trainprox_strat, _shape_t)
-            _pvm_t = mask.shape[1] == gen_phys.shape[1]
-            _bg_t = bg_raw_p
-            _scored = mask.bool().any(dim=1, keepdim=True)
-            _ids_any = ids_tp["dist"] if "dist" in ids_tp else ids_tp["net"]  # every axis tags the same station cells
-            _add(
-                f"{_TRAINPROX_NS}/unassigned_frac",
-                float((_scored & (_ids_any < 0)).sum()),
-                float(_scored.sum()),
-            )
-            s_obs_t = wind_speed_of(obs_phys, recon_vars)
-            s_gen_t = wind_speed_of(gen_phys, recon_vars) if s_obs_t is not None else None
-            s_bg_t = wind_speed_of(_bg_t, recon_vars) if (s_obs_t is not None and _bg_t is not None) else None
-            m_ws_t = wind_speed_mask(mask, recon_vars) if s_obs_t is not None else None
-            for _ax, _ids in ids_tp.items():
-                _labs = _PROX_LABELS[_ax]
-                for _i, _vn in enumerate(recon_vars):
-                    p_v, o_v = gen_phys[:, _i : _i + 1].float(), obs_phys[:, _i : _i + 1].float()
-                    m_v = (mask[:, _i : _i + 1] if _pvm_t else mask[:, :1]).bool()
-                    _base = f"{_TRAINPROX_NS}/{_ax}/{_vn}"
-                    accum_scalar_strata(_add, _base, _labs, _ids, p_v, o_v, m_v)
-                    if _bg_t is not None:
-                        accum_scalar_strata(
-                            _add, _base, _labs, _ids, _bg_t[:, _i : _i + 1].float(), o_v, m_v, tag="hrrr/"
-                        )
-                if s_obs_t is not None and s_gen_t is not None:
-                    _base = f"{_TRAINPROX_NS}/{_ax}/{_WS_VAR}"
-                    accum_scalar_strata(_add, _base, _labs, _ids, s_gen_t, s_obs_t, m_ws_t)
-                    if s_bg_t is not None:
-                        accum_scalar_strata(_add, _base, _labs, _ids, s_bg_t, s_obs_t, m_ws_t, tag="hrrr/")
         # Station BURN-IN monitor: per-pixel fine-band energy (2 finest octaves) of the
         # model's OWN CORRECTION map (gen_fe: delta_z on phys-head runs, the raw output
         # otherwise), pooled separately over station vs non-station cells — _combine
@@ -4540,39 +3592,9 @@ def eval_sample_metrics(
         # analysis baselines (`_mse*` fuels; _combine derives skill/{fc,an} + the
         # cross-variable mean and pops them). The an ratios pool ONLY analysis-valid
         # cells (numerator and denominator share the mask).
-        head_mu_p: torch.Tensor | None = None
         hw_e = (int(gen.shape[-2]), int(gen.shape[-1]))
-        if mean_spec is not None and mu_z_ev is not None:
-            head_mu_p = _bg_phys(mu_z_ev, hw_e)
-        elif mu_spec is not None and mu_abs is not None:
-            head_mu_p = mu_abs.float()  # already physical, on the target grid (compat-checked)
-        if head_mu_p is not None and mask is not None:
-            mu_p = head_mu_p
-            fc_p = bg_raw_p
-            an_p = an_raw_p
-            m_an = None
-            if an_p is not None:
-                m_an = mask.bool() if an_ok is None else mask.bool() & an_ok
-            for grp, pred_p in (("val_mean", mu_p), ("val_fm", gen_phys)):
-                per_var_g = mask.shape[1] == pred_p.shape[1]
-                for i, vn in enumerate(recon_vars):
-                    mi = mask[:, i : i + 1] if per_var_g else mask
-                    se, ae, _e1, cnt = masked_error_sums(pred_p[:, i : i + 1], obs_phys[:, i : i + 1], mi)
-                    _add(f"{grp}/{vn}/phys/mae", ae, cnt)
-                    _add(f"{grp}/{vn}/_mse", se, cnt)
-                    if fc_p is not None:
-                        se_fc, _a2, _e2, cnt_fc = masked_error_sums(fc_p[:, i : i + 1], obs_phys[:, i : i + 1], mi)
-                        _add(f"{grp}/{vn}/_mse_fc", se_fc, cnt_fc)
-                    if an_p is not None and m_an is not None:
-                        mi_an = m_an[:, i : i + 1] if m_an.shape[1] == pred_p.shape[1] else m_an
-                        se_ao, _a3, _e3, cnt_ao = masked_error_sums(pred_p[:, i : i + 1], obs_phys[:, i : i + 1], mi_an)
-                        se_an, _a4, _e4, cnt_an = masked_error_sums(an_p[:, i : i + 1], obs_phys[:, i : i + 1], mi_an)
-                        _add(f"{grp}/{vn}/_mse_ao", se_ao, cnt_ao)
-                        _add(f"{grp}/{vn}/_mse_an", se_an, cnt_an)
         # Physical sim on the recon-var channel layout (wind channels only) for the
         # structure-function diagnostic; set inside the sims block when de-residualized.
-        struct_sim_full: torch.Tensor | None = None
-        struct_sim_ch: list[int] | None = None
         # Dense sims (WindNinja) target — wind-only (single var -> per-var only):
         #   (b) val_sims/<v>/nse : DENSE skill vs the sim's OWN variance, 1 - MSE(model,sims)/Var(sims)
         #       — how much of the dense WindNinja field the model reproduces (sims = truth).
@@ -4581,202 +3603,6 @@ def eval_sample_metrics(
         #   (d) val_sims/<v>/crps : ensemble CRPS vs the dense sim, from the SAME members as
         #       val/<var>/crps (no extra sampling), full-field (no station mask).
         # No HRRR baseline here — Set 1 (val/<v>/skill, all vars) already covers "vs interpolated HRRR".
-        if sims_spec is not None and sims_spec.get("space") == "physical" and sims_spec["key"] in batch:
-            # mean_residual phys-only sims (stage 3): the child ships PHYSICAL m/s
-            # plus a per-sample availability mask (the WindNinja store covers CA+OR
-            # tiles only) — score the absolute reconstruction against it where data
-            # exists. val/sims_avail_frac is the coverage monitor: it quantifies how
-            # much of the val set the matching term actually touches.
-            sidx, svars = sims_spec["idx"], sims_spec["vars"]
-            ref_p = batch[sims_spec["key"]].float()
-            avail = batch.get(sims_spec["avail_key"])
-            av = avail.bool() if avail is not None else torch.ones_like(ref_p[:, :1], dtype=torch.bool)
-            mdl_p = gen_phys[:, sidx]
-            from vernier.derived_metrics import derived_dense_metric_sums
-
-            d_dense = derived_dense_metric_sums(
-                (_to_phys(mg[primary].float(), hrrr)[:, sidx] for mg in member_gens) if do_crps else [mdl_p],
-                ref_p,
-                av,
-                svars,
-            )
-            for key, (num, count) in d_dense.items():
-                _add(key, num, count)
-            _accum_pointwise("val_sims/", mdl_p, ref_p, av, True, var_names=svars, pooled=len(svars) > 1)
-            _add("val/sims_avail_frac", float(av.float().sum()), float(av.numel()))
-            if _cd_op is not None:
-                # r̃-units (÷s) so this is the direct val twin of the train matching term
-                # (μ cancels in the difference; gain-free — it monitors the actual sims match)
-                cd = _cd_op((mdl_p - ref_p) / sims_spec["s_uv"], mask=av[:, 0].float())
-                _add("val_sims/curl_div", float(cd.sum()), float(cd.numel()))
-            # Banded phase/amplitude split vs the dense sim — FULLY-covered samples
-            # only (partial coverage would mix valid/invalid cells in the octaves).
-            full = av.float().mean(dim=(1, 2, 3, 4)) >= 0.999
-            n_oct = 4
-            if bool(full.any()) and min(mdl_p.shape[-2:]) > 2 ** (n_oct + 1):
-                mdl_f, ref_f = mdl_p[full], ref_p[full]
-                b_, c_, t_, h_, w_ = mdl_f.shape
-                mb = atrous_bands(mdl_f.float().reshape(b_, c_ * t_, h_, w_), n_oct)[::-1]
-                rb = atrous_bands(ref_f.float().reshape(b_, c_ * t_, h_, w_), n_oct)[::-1]
-                for j, (pb, sb) in enumerate(zip(mb, rb)):
-                    pb = pb.reshape(b_, c_, t_, h_, w_)
-                    sb = sb.reshape(b_, c_, t_, h_, w_)
-                    for i, vn in enumerate(svars):
-                        p2, s2 = pb[:, i].double(), sb[:, i].double()  # fp64 raw moments (see _accum_phys)
-                        n2 = float(p2.numel())
-                        pre = f"val_sims/{vn}/band{j + 1}"
-                        _add(f"{pre}/_pm1", float(p2.sum()), n2)
-                        _add(f"{pre}/_pm2", float((p2 * p2).sum()), n2)
-                        _add(f"{pre}/_rm1", float(s2.sum()), n2)
-                        _add(f"{pre}/_rm2", float((s2 * s2).sum()), n2)
-                        _add(f"{pre}/_pr", float((p2 * s2).sum()), n2)
-            # Full-field image metrics (PSNR/SSIM/MS-SSIM/LPIPS) vs the DENSE sim —
-            # same treatment as the legacy residual-mode sims branch below, restricted
-            # to FULLY-covered samples (`full`, from the banded block above): the
-            # perceptual metrics are dense and mask-blind (sample_metrics has no
-            # masking mechanism), so a partially-NaN-filled reference would corrupt
-            # PSNR/SSIM/MS-SSIM with the zero-filled gap rather than just excluding it.
-            if img_metrics and bool(full.any()) and min(mdl_p.shape[-2:]) >= _IMG_METRIC_MIN_PX:
-                mdl_e = normalize_like(mdl_p[full], target_abs_stats_name, svars, dim=1)
-                ref_e = normalize_like(ref_p[full], target_abs_stats_name, svars, dim=1)
-                simg = masked_sample_metrics(
-                    mdl_e,
-                    ref_e,
-                    None,
-                    var_names=svars,
-                    lpips_fn=lpips_fn,
-                    device=device,
-                    image_metrics=True,
-                    ms_ssim_levels=ms_ssim_levels,
-                )
-                for key, v in _sims_img_keys(simg, len(svars) > 1).items():
-                    img_acc[key] = img_acc.get(key, 0.0) + v
-        elif sims_spec is not None and (sims_tgt := batch.get(sims_spec["key"])) is not None:
-            sidx, svars = sims_spec["idx"], sims_spec["vars"]
-            pred_sims, sims_tgt = gen[:, sidx].float(), sims_tgt.float()
-            # Coverage: absent WindNinja cells ship NaN→0 with a finite mask — a
-            # zero-residual fill reads as "sims ≡ background" (a SMOOTH fake reference
-            # that poisons every texture metric), so exclude those cells everywhere.
-            # diag/sims_missing_frac is the definitive coverage monitor.
-            cov = batch.get(f"{sims_spec['key']}_mask")
-            cov_cell = cov.all(1, keepdim=True) if cov is not None else None  # (B,1,T,H,W)
-            full_cov = cov_cell.flatten(1).all(1) if cov_cell is not None else None  # (B,) fully-covered
-            if cov_cell is not None:
-                _add("diag/sims_missing_frac", float((~cov_cell).sum()), float(cov_cell.numel()))
-            de_resid = hrrr is not None and resid_like and de_residualize
-            if de_resid:  # de-residualize model + sims onto the HRRR wind background -> PHYSICAL m/s
-                assert hrrr is not None and hrrr_raw is not None  # narrowed by de_resid
-                # TWO stats tables AND (under joint_mean) TWO backgrounds: the MODEL's output
-                # lives in the PRIMARY (station) residual z-space against μ̃ (= hrrr here),
-                # while sims_target was residualized loader-side against the RAW forecast —
-                # invert each with its OWN table and its OWN background. (Inverting the model
-                # with the sims stats shrank it by σ_sims/σ_station ≈ 0.53, biasing every
-                # val_sims/* amplitude-sensitive metric low on the model side.)
-                r2a = dict(mode=residual_mode, variables=svars, hrrr_name=bg_stats_name, dim=1)
-                mdl = residual_to_absolute(pred_sims, hrrr[:, sidx], resid_name=residual_stats_name, **r2a)
-                ref = residual_to_absolute(sims_tgt, hrrr_raw[:, sidx], resid_name=sims_spec["resid_name"], **r2a)
-                from vernier.derived_metrics import derived_dense_metric_sums
-
-                d_dense = derived_dense_metric_sums(
-                    (_to_phys(mg[primary].float(), hrrr)[:, sidx] for mg in member_gens) if do_crps else [mdl],
-                    ref,
-                    cov_cell,
-                    svars,
-                )
-                for key, (num, count) in d_dense.items():
-                    _add(key, num, count)
-                if struct_bands:  # scatter physical sim into recon-var channels for struct
-                    struct_sim_full = torch.zeros_like(gen_phys)
-                    struct_sim_full[:, sidx] = ref
-                    struct_sim_ch = list(sidx)
-            else:  # no background -> stay in the model's residual-z space (NSE ratio is scale-free)
-                mdl, ref = pred_sims, sims_tgt
-            pooled = len(svars) > 1
-            # dense mse/mae/bias, coverage-masked (cov_cell broadcasts over channels)
-            _accum_pointwise("val_sims/", mdl, ref, cov_cell, True, var_names=svars, pooled=pooled)
-            for i, vn in enumerate(svars):  # (b) sims-variance moments -> Var(sims) for NSE in _combine
-                t = ref[:, i : i + 1]
-                mcv = cov_cell.to(t.dtype) if cov_cell is not None else torch.ones_like(t)
-                _add(f"val_sims/{vn}/_m1", float((t * mcv).sum()), float(mcv.sum()))  # E[sims]
-                _add(f"val_sims/{vn}/_m2", float((t * t * mcv).sum()), float(mcv.sum()))  # E[sims^2]
-            # (e) Banded PHASE/AMPLITUDE split vs the dense sim: à-trous octaves of model and sim
-            # (same eval space), pooled Taylor moments per (var, band) -> _combine derives
-            # val_sims/<v>/<band>/std_ratio (σ_model/σ_sims — energy per octave) and /corr
-            # (placement: is the texture WHERE the sim puts it). COARSE→FINE: band1 = the
-            # coarse residual (> 2^(J+1) px), each later band one octave finer; the
-            # corr-vs-scale curve locates the predictability crossover. See wiki/evals.md.
-            # Banded moments + image metrics can't be cell-masked (à-trous stencils /
-            # SSIM windows spread the fill) — restrict them to FULLY-covered samples.
-            mdl_b, ref_b = mdl, ref
-            if full_cov is not None and not bool(full_cov.all()):
-                mdl_b, ref_b = mdl[full_cov], ref[full_cov]
-            n_oct = 4
-            if mdl_b.shape[0] > 0 and min(mdl_b.shape[-2:]) > 2 ** (n_oct + 1):
-                b_, c_, t_, h_, w_ = mdl_b.shape
-                # atrous_bands emits fine->coarse; reverse so band1 = coarse ... bandX = finest
-                # (the public coarse->fine ordering shared with phys.band_weights + the RAPSD axis)
-                mb = atrous_bands(mdl_b.float().reshape(b_, c_ * t_, h_, w_), n_oct)[::-1]
-                rb = atrous_bands(ref_b.float().reshape(b_, c_ * t_, h_, w_), n_oct)[::-1]
-                band_names = [f"band{j + 1}" for j in range(n_oct + 1)]
-                for bname, pb, sb in zip(band_names, mb, rb):
-                    pb = pb.reshape(b_, c_, t_, h_, w_)
-                    sb = sb.reshape(b_, c_, t_, h_, w_)
-                    for i, vn in enumerate(svars):
-                        p2, s2 = pb[:, i].double(), sb[:, i].double()  # fp64 raw moments (see _accum_phys)
-                        n2 = float(p2.numel())
-                        pre = f"val_sims/{vn}/{bname}"
-                        _add(f"{pre}/_pm1", float(p2.sum()), n2)
-                        _add(f"{pre}/_pm2", float((p2 * p2).sum()), n2)
-                        _add(f"{pre}/_rm1", float(s2.sum()), n2)
-                        _add(f"{pre}/_rm2", float((s2 * s2).sum()), n2)
-                        _add(f"{pre}/_pr", float((p2 * s2).sum()), n2)
-            # (val/sims_at_stn/* + the derived skill_vs_sims removed 2026-07-22 — the sim's
-            # station error is model-independent, a constant re-logged every step.)
-            # (c) Full-field image metrics (PSNR/SSIM/LPIPS) vs the DENSE sim: same mask-blind,
-            # mean-of-batch-means treatment as the primary val image metrics, but the reference is
-            # the dense WindNinja field, not the sparse stations — so these measure texture/perceptual
-            # fidelity of the whole predicted field. Same normalized eval space (station-abs-normalized
-            # absolute field when de-residualizing, else the model's residual-z space) and min-px guard.
-            if (
-                img_metrics
-                and mdl_b.shape[0] > 0
-                and min(int(mdl_b.shape[-2]), int(mdl_b.shape[-1])) >= _IMG_METRIC_MIN_PX
-            ):
-                if de_resid:  # physical -> station-abs-normalized (same space as the primary val/psnr)
-                    mdl_e = normalize_like(mdl_b, target_abs_stats_name, svars, dim=1)
-                    ref_e = normalize_like(ref_b, target_abs_stats_name, svars, dim=1)
-                else:  # no background -> already normalized residual-z
-                    mdl_e, ref_e = mdl_b, ref_b
-                simg = masked_sample_metrics(
-                    mdl_e,
-                    ref_e,
-                    None,
-                    var_names=svars,
-                    lpips_fn=lpips_fn,
-                    device=device,
-                    image_metrics=True,
-                    ms_ssim_levels=ms_ssim_levels,
-                )
-                for key, v in _sims_img_keys(simg, pooled).items():
-                    img_acc[key] = img_acc.get(key, 0.0) + v
-            # (d) Ensemble CRPS vs the DENSE sim, from the SAME already-generated members as
-            # val/<var>/crps (no extra sampling passes): each member's sims channels are mapped
-            # into the sims eval space exactly like `mdl` (de-residualized physical m/s, else
-            # residual-z), then scored over the FULL field (the sim target is dense — no station
-            # mask). Pooled per-variable as Σcrps/Σcount in _combine, like the station CRPS.
-            if do_crps:
-                mems = [mg[primary][:, sidx].float() for mg in member_gens]  # member 0 == mdl's draw
-                if de_resid:
-                    assert hrrr is not None  # narrowed by de_resid
-                    mems = [residual_to_absolute(m, hrrr[:, sidx], resid_name=residual_stats_name, **r2a) for m in mems]
-                mem_stack = torch.stack(mems, 0)  # (E, B, C_sims, T, H, W)
-                for i, vn in enumerate(svars):
-                    cm = crps_fair_map(mem_stack[:, :, i], ref[:, i])
-                    if cov_cell is not None:
-                        mcv = cov_cell[:, 0].to(cm.dtype)
-                        _add(f"val_sims/{vn}/crps", float((cm * mcv).sum()), float(mcv.sum()))
-                    else:
-                        _add(f"val_sims/{vn}/crps", float(cm.sum()), float(cm.numel()))
         # Physics-prior dense PHYSICAL wind field for the structure-function diagnostic,
         # mapped into recon-var channels via the SAME de-residualization as gen_phys (gen's
         # stats table + background, NOT the sims ones) so its S(d)/corr(d) curves are directly
@@ -4804,27 +3630,11 @@ def eval_sample_metrics(
                     if _exact_cell["abs"] is not None
                     else (_bg_phys(hrrr, hw2) if hrrr is not None else None)
                 ),
-                sim=struct_sim_full,
-                sim_channels=struct_sim_ch,
                 prior=struct_prior_full,
                 prior_channels=struct_prior_ch,
-                # val.struct_strata: the same pair moments pooled per stratum of every registered
-                # strata ladder (val_struct_strata/<family>/<label>/struct/<group>/*)
-                strata=[(f, lb, ids) for f, lb, ids, _ in _band_strata] if struct_strata else None,
             )
             for k, (num, cnt) in ss.items():
                 _add(k, num, cnt)
-            if _band_fields is not None:
-                # val.band_skill: struct corr of the base / full / upto / only variants (the drop
-                # variants are left out: struct corr of "everything but one band" adds little).
-                for _kind, _fld in _band_fields:
-                    if _kind.startswith("drop/"):
-                        continue
-                    _ssb = station_structure_sums(
-                        obs_phys, mask, struct_groups, struct_gnames, res_m=struct_res_m, bands=struct_bands, gen=_fld
-                    )
-                    for k, (num, cnt) in _ssb.items():
-                        _add(k.replace("val/struct/", f"val_band/{_kind}/struct/", 1), num, cnt)
             if ens_mean_phys is not None:
                 ss_mean = station_structure_sums(
                     obs_phys,
@@ -5136,27 +3946,6 @@ def eval_sample_metrics(
                     yp = obs_phys[:, i][mi]
                     cp = crps_fair_map(mp, yp)
                     _add(f"val_ens/{vn}/crps", float(cp.sum()), float(cp.numel()))
-                    if (
-                        vn in _THERMO_STRATA
-                        and ts_on
-                        and "bg" in ts_axes
-                        and bg_raw_p is not None
-                        and bg_raw_p[:, i].shape == obs_phys[:, i].shape
-                    ):
-                        # Ensemble CRPS + HRRR's MAE / bias per HRRR-temperature stratum (val_thermo/bg/<vn>/*), the
-                        # val_thermo_strat edges; the member-0 / det keys of the same strata come from accum_scalar_strata.
-                        _bt = bg_raw_p[:, i][mi].float()
-                        accum_strata_crps(
-                            _add,
-                            f"{_THERMO_NS}/bg/{vn}",
-                            _THERMO_STRATA[vn][1],
-                            _scalar_bucket_ids(_bt - 273.15, _THERMO_STRATA[vn][0]),
-                            mp,
-                            yp,
-                            hrrr=_bt,
-                            ens_mean=ws_ens_bf,
-                            ssr=ws_ens_bf,
-                        )
                     if ws_ens_bf:
                         # The det's other ladders on the ensemble (owner 2026-11-13): observed temperature, relief, land
                         # cover, lead — CRPS, ensemble-mean bias / MAE and HRRR's on the same cases.
@@ -5165,18 +3954,6 @@ def eval_sample_metrics(
                             if bg_raw_p is not None and bg_raw_p[:, i].shape == obs_phys[:, i].shape
                             else None
                         )
-                        if vn in _THERMO_STRATA and ts_on and "obs" in ts_axes:
-                            accum_strata_crps(
-                                _add,
-                                f"{_THERMO_NS}/obs/{vn}",
-                                _THERMO_STRATA[vn][1],
-                                _scalar_bucket_ids(yp.float() - 273.15, _THERMO_STRATA[vn][0]),
-                                mp,
-                                yp,
-                                hrrr=_bv,
-                                ens_mean=True,
-                                ssr=True,
-                            )
                         _ens_ladders(vn, mi, mp, yp, _bv)
                     if twcrps_thresholds and twcrps_thresholds.get(vn) and vn in ("t2m", "td"):
                         # Ensemble twCRPS of the base temperatures on these same cases (val_ens/<vn>/twcrps_<side><t>).
@@ -5273,10 +4050,10 @@ def eval_sample_metrics(
         # locally and never needs to ride the all_gather).
         "meta": {
             "ws_min_count": float((wind_strat or {}).get("min_count", 0.0)),
-            "ts_min_count": float((thermo_strat or {}).get("min_count", 0.0)),
+            "ts_min_count": float(({}).get("min_count", 0.0)),
             "tr_min_count": float((terrain_strat or {}).get("min_count", 0.0)),
             "lc_min_count": float((landcover_strat or {}).get("min_count", 0.0)),
-            "tp_min_count": float((trainprox_strat or {}).get("min_count", 0.0)),
+            "tp_min_count": float(({}).get("min_count", 0.0)),
         },
     }
     if nested_acc:
@@ -5383,8 +4160,6 @@ def render_val_samples(
     station_px: int = 3,
     rapsd: bool = False,
     regression: bool = False,
-    mean_spec: dict | None = None,
-    mu_spec: dict | None = None,
     prior_spec: dict | None = None,
     ph_spec: dict | None = None,
     struct_bands: list | None = None,
@@ -5455,16 +4230,6 @@ def render_val_samples(
 
     def _to_phys(t: torch.Tensor, hrrr_n: torch.Tensor) -> torch.Tensor:
         """A (C,T,H,W) model tensor → physical absolute field for display."""
-        if target_mode == "mean_residual" and de_residualize and _mu1["abs"] is not None:
-            return residual_to_absolute(
-                t,
-                _mu1["abs"],
-                mode=residual_mode,
-                variables=var_names,
-                dim=0,
-                resid_name=residual_stats_name,
-                hrrr_normalized=False,
-            )
         if resid_like and de_residualize:
             return residual_to_absolute(
                 t,
@@ -5537,19 +4302,14 @@ def render_val_samples(
     # FORECAST viz coverage: with a lead-carrying sampler, spread the n
     # samples across the lead buckets — accept draws whose lead sits at ~mid-bucket, one
     # bucket slot at a time, keyed val/samples/<i>/<Lxx-yy> (else the legacy <i>_tNN keys).
-    lead_mode = False
     bucket_quota: dict[int, int] = {}
-    if lead_mode:
-        for i in range(n):
-            bucket_quota[i % len(_LEAD_BUCKETS)] = bucket_quota.get(i % len(_LEAD_BUCKETS), 0) + 1
     drawn, attempts = 0, 0
-    max_attempts = len(eval_dataset) if viz_from_eval_set else n * (400 if lead_mode else 50)
+    max_attempts = len(eval_dataset) if viz_from_eval_set else n * (50)
     while drawn < n and attempts < max_attempts:
         attempts += 1
         sample_index = attempts - 1
         fixed_batch: dict[str, torch.Tensor] | None = None
         fixed_targets: dict[str, torch.Tensor] | None = None
-        lead_bucket = None
         if viz_from_eval_set:
             fixed = _fixed_eval_viz_sample(eval_dataset, sample_index)
             if fixed is None:
@@ -5589,7 +4349,7 @@ def render_val_samples(
                 _t, th, tw = stream.stream_thw[st]
                 raw = _upsample_hw(raw, (int(th), int(tw)), stream.upsample_mode)
             c = fit_shape(raw, stream.stream_thw[st], stream.ref_frame)
-            c = torch.zeros_like(c) if st in stream.zero_streams else torch.nan_to_num(c, nan=0.0)
+            c = torch.nan_to_num(c, nan=0.0)
             cond[st] = c.unsqueeze(0).to(device)
         # per-frame keys (hour_frames/doy_frames) are (T,) → (1, T); scalars → (1,)
         metadata = {
@@ -5605,14 +4365,6 @@ def render_val_samples(
         # mean_residual: per-sample frozen-μ forward → display background + the
         # injected `mu` conditioning stream (the loader never ships it).
         _mu1["abs"] = None
-        if mu_spec is not None:
-            from vernier.data.transforms import normalize_like as _nl
-            from vernier.mean_residual import MU_STREAM
-
-            _mu_b = mu_spec["mu"].mu_abs(metadata, cond)  # (1, C, T, h, w) physical
-            _mu1["abs"] = _mu_b[0].float().cpu()
-            if mu_spec["has_mu_stream"]:
-                cond[MU_STREAM] = _nl(_mu_b, mu_spec["abs_name"], mu_spec["variables"], dim=1)
         member_noise = (
             [_indexed_noise(fixed_targets, [sample_index], seed, device, member=m) for m in range(fm_viz_members)]
             if fixed_targets is not None
@@ -5725,7 +4477,6 @@ def render_val_samples(
                     dropout_context=evaluation_dropout_context(
                         raw_model, [sample_index], seed, fgn_viz_members, device
                     ),
-                    pyramid_context=model_pyramid_context(raw_model, [attempts - 1], seed, fgn_viz_members, device),
                 )
             # Base head: (B,C,T,H,W); FGN: (K,B,C,T,H,W). Common
             # pre-render plumbing only needs member 0; the figure block below
@@ -5800,8 +4551,7 @@ def render_val_samples(
             hrrr_n_full = torch.cat(
                 [hrrr_n_full, _sel_frames(cond["hrrr_temp"][0].float().cpu(), int(xt_size[1]), stream.ref_frame)], dim=0
             )
-        sl_v = mean_spec["fm_slice"] if mean_spec is not None else None
-        hrrr_n = hrrr_n_full if sl_v is None else hrrr_n_full[sl_v]  # FM channels (uv: winds)
+        hrrr_n = hrrr_n_full  # FM channels (uv: winds)
         hrrr_n_raw = hrrr_n  # raw forecast — the HRRR input row + sims-panel de-resid
         # Exact residual baseline (hrrr_registered, or a legacy run rescored with val.exact_bg): the
         # residual target was formed against `bg_lift`, so the figure adds back that field (normalized
@@ -5809,11 +4559,7 @@ def render_val_samples(
         # re-lift of the cropped stream — the validator's own choice (eval_sample_metrics _exact_cell).
         bg_n_exact = None
         if (
-            target_mode == "residual"
-            and de_residualize
-            and mean_spec is None
-            and isinstance(s.get("bg_lift"), torch.Tensor)
-            and getattr(stream, "primary_thw", None) is not None
+            target_mode == "residual" and de_residualize and isinstance(s.get("bg_lift"), torch.Tensor) and getattr(stream, "primary_thw", None) is not None
         ):
             bg_n_exact = normalize_like(
                 fit_shape(s["bg_lift"].float(), stream.primary_thw, stream.ref_frame)[: len(var_names)],
@@ -5822,27 +4568,7 @@ def render_val_samples(
                 dim=0,
             )
         hrrr_n_resid = hrrr_n if bg_n_exact is None else bg_n_exact
-        if mean_spec is not None and _harvest:
-            # JOINT mean-corrector: μ̃ is used ONLY to de-residualize the generated
-            # sample and to fill the dedicated Mean μ row — the HRRR input row keeps
-            # the RAW forecast (stable across steps; under mean_grid=fine μ̃ lives on
-            # the same grid as the mean row and would render as its exact duplicate,
-            # dragging the shared cmap limits along as the head trains). Station obs
-            # are absolute already (shipped in the residual z-space).
-            from vernier.data.transforms import mean_correct
-
-            _, hrrr_n = mean_correct(
-                _harvest[0][0].float().cpu(),
-                hrrr_n_full,
-                variables=mean_spec["mean_variables"],
-                an_resid_name=mean_spec["an_resid_name"],
-                hrrr_name=bg_stats_name,
-                dim=0,
-            )
-            if sl_v is not None:
-                hrrr_n = hrrr_n[sl_v]
-            station_phys = denormalize(s["stations_x"].float(), residual_stats_name, var_names, dim=0)
-        elif _mu1["abs"] is not None:
+        if _mu1["abs"] is not None:
             # Frozen-μ flavor: display the real obs at station cells and μ elsewhere —
             # the exact analogue of the residual display (obs at stations / HRRR
             # elsewhere). Obs ship z-scored by the const scales (scale-only) — denorm.
@@ -5868,14 +4594,7 @@ def render_val_samples(
         # Joint runs: the deterministic product U(μ) on the station grid — its own
         # figure row (+ quiver + green RAPSD curve) between stations and generated.
         mean_viz = None
-        if mean_spec is not None and _harvest:
-            from vernier.data.transforms import _upsample_hw
-
-            mu_phys_viz = denormalize(hrrr_n, bg_stats_name, var_names, dim=0)  # μ physical (μ̃ de-normed)
-            mean_viz = _upsample_hw(
-                mu_phys_viz, (int(station_phys.shape[-2]), int(station_phys.shape[-1])), residual_mode
-            )
-        elif _mu1["abs"] is not None:
+        if _mu1["abs"] is not None:
             # Frozen-μ flavor (unified 2026-07-23): the mu_ckpt regressor's μ fills the
             # SAME Mean μ figure row (+ quiver + green RAPSD curve) as the joint head.
             mean_viz = _mu1["abs"].float()
@@ -6140,7 +4859,7 @@ def render_val_samples(
             meta_rows.append(
                 [
                     drawn,
-                    _LEAD_LABELS[lead_bucket] if lead_bucket is not None else "",
+                    "",
                     str(trace.get("station_id", "")),
                     None if _lat is None else round(float(_lat), 4),
                     None if _lon is None else round(float(_lon), 4),
@@ -6262,11 +4981,7 @@ def render_val_samples(
                 elif (
                     # wind [+ t2m/td] in either channel order (the figure indexes by name);
                     # the 5-var ECOSTRESS skin recipes keep the generic grammar's panel
-                    {"u10", "v10"} <= set(var_names) <= {"u10", "v10", "t2m", "td"}
-                    and gen_phys is not None
-                    and gen_phys.shape[1] == 1
-                    and mean_spec is None
-                    and mu_spec is None
+                    {"u10", "v10"} <= set(var_names) <= {"u10", "v10", "t2m", "td"} and gen_phys is not None and gen_phys.shape[1] == 1
                 ):
                     # NO-HEAD wind runs (solver-off control, plain wind regressors/FM):
                     # the SAME phys-style figure, built from the fields this run actually
@@ -6419,20 +5134,9 @@ def render_val_samples(
                 index = frame_indices.get(fno, 0)
                 fig._wwm_ensemble_caption = _ensemble_viz_label(index, len(gen_phys_members) - 1)
                 frame_indices[fno] = index + 1
-            if lead_bucket is not None:
-                lead_key = f"val/samples/{drawn}/{_LEAD_LABELS[lead_bucket]}"
-                if len(set(fig_frames)) > 1:
-                    lead_key += f"_t{fno:02d}"
-                out.append((lead_key, fig))
-            else:
-                out.append((f"val/samples/{drawn}_t{fno:02d}", fig))
-        if lead_bucket is not None:
-            bucket_quota[lead_bucket] -= 1
+            out.append((f"val/samples/{drawn}_t{fno:02d}", fig))
         drawn += 1
-    if lead_mode and drawn < n:
-        missing = [_LEAD_LABELS[b] for b, q_ in bucket_quota.items() if q_ > 0]
-        print(f"[viz] lead-bucket sample coverage incomplete after {attempts} draws — unfilled: {missing}")
-    elif viz_from_eval_set and drawn < n:
+    if viz_from_eval_set and drawn < n:
         print(f"[viz] fixed eval set has only {drawn} accepted samples among {attempts} global indices")
     if meta_rows:
         # the draw is identical at every val pass (fixed viz seed), so the validator logs this table ONCE per run
@@ -6546,13 +5250,7 @@ def _wandb_run_name(cfg: DictConfig) -> str | None:
             name = hrrr_cond_tag(cfg) + ("/ES/" if station_loss == "fair_energy" else "/") + name
     if stage2 and name:
         name = "stage2/" + (arm_prefix + "/" if arm_prefix else "") + name
-    weight = float(OmegaConf.select(cfg, "phys_head.struct_fc_weight", default=0.0) or 0.0)
-    if weight <= 0.0:
-        return name
-    # Replace a manually supplied suffix so the displayed value always matches
-    # the actual loss config (and avoid duplicated CurlDiv path components).
-    parts = [part for part in (name or "").split("/") if part and not part.startswith("CurlDiv=")]
-    return "/".join([*parts, f"CurlDiv={weight:g}"])
+    return name
 
 
 def _split_batches(total: int, rank: int, world_size: int) -> int:
@@ -7351,421 +6049,6 @@ def build_loss_weighting(cfg: DictConfig, raw_model, device: torch.device, *, ve
     return lw, noise, stream_vars, loss_mult, chan_w
 
 
-def build_normals_spec(cfg: DictConfig, raw_model, lw, stream_vars, noise, device: torch.device, *, verbose=False):
-    """Derived surface-normals consistency spec for a single-noise-channel terrain
-    stream (active only when ``loss_weights[normal_*] > 0``). Shared so the
-    validator's sampled metrics decode normals identically to training."""
-    normals_spec: dict | None = None
-    for cname, child in (OmegaConf.select(cfg, "dataset.datasets") or {}).items():
-        s = child.get("stream") or cname
-        full = stream_vars.get(s) or []
-        if (
-            s in noise[1:]
-            and raw_model.input_configs[s].size[0] == 1
-            and len(full) >= 4
-            and full[0] == "elevation"
-            and all(v.startswith("normal") for v in full[1:4])
-        ):
-            w = torch.tensor([lw.get(v, 0.0) for v in full[1:4]], device=device)
-            if float(w.abs().sum()) > 0:
-                if any(v.endswith("_earth") for v in full[1:4]):
-                    # elevation_to_normals differentiates along the LCC grid axes: it decodes GRID-axis
-                    # normals and would be compared against earth-axis targets (wiki/data/wind_frame.md).
-                    raise ValueError(
-                        f"normals consistency on {s!r}: the decode is grid-frame but the stream carries "
-                        f"{full[1:4]} (earth-frame). Use normal_e/normal_n with terrain_frame/hrrr_wind_frame=grid."
-                    )
-                from vernier.data.transforms import _mean_std, elevation_to_normals
-
-                ncfg = cfg.get("normals", {}) or {}
-                std = float(_mean_std(child.name, ["elevation"], child.get("stats_path"))[1][0])
-                res = float(child.grid_res_m)
-                normals_spec = {
-                    "stream": s,
-                    "weights": w,
-                    "t_power": float(ncfg.get("t_power", 2.0)),
-                    "warmup": max(int(ncfg.get("warmup_steps", 1000)), 1),
-                    "decode": lambda z, _s=std, _r=res: elevation_to_normals(z, std=_s, grid_res_m=_r),
-                }
-                if verbose:
-                    print(
-                        f"[normals] stream={s} std={std:.1f} grid={res:.0f}m weights={w.tolist()} "
-                        f"t_power={normals_spec['t_power']} warmup={normals_spec['warmup']}"
-                    )
-    return normals_spec
-
-
-def build_sims_spec(cfg: DictConfig, raw_model, lw, stream_vars, noise, device: torch.device, *, verbose=False):
-    """Dense supervision (sims) spec — Option B "either xₜ". Shared so the
-    validator computes the same ``val_sims/*`` metrics as the old in-loop pass."""
-    from vernier.data.transforms import rescale_factors
-
-    sims_spec: dict | None = None
-    sims_cfg = cfg.get("sims", {}) or {}
-    # Top-level xt_source picks what x1 (hence x_t) is built from; the sims machinery
-    # activates when a direct sims term exists (lambda_sims>0) OR the interpolant itself
-    # needs the sims field (xt_source sims/bandsplit). In stations mode with lambda_sims>0
-    # the direct sims MSE is identically absent — the spec only keeps the child shipping
-    # for phys.target=sims / ws / the val_sims metrics.
-    xt_source = str(cfg.get("xt_source", "stations"))
-    if xt_source not in ("stations", "sims", "bandsplit"):
-        raise ValueError(f"xt_source must be stations | sims | bandsplit; got {xt_source!r}")
-    removed = [k for k in ("p_sim", "p_sim_final", "anneal_steps", "lambda_sims_final") if k in sims_cfg]
-    if removed:
-        raise ValueError(
-            f"cfg.sims.{removed[0]} was removed (July '26) — the per-sample coin flip is gone; "
-            "pick the interpolant with top-level xt_source=stations|sims|bandsplit (wiki/spectral.md)"
-        )
-    if xt_source != "stations" and not sims_cfg:
-        raise ValueError(f"xt_source={xt_source} requires cfg.sims (the sims child supplies the target)")
-    if str(cfg.get("target_mode", "absolute")) == "mean_residual" and cfg.get("mu_ckpt"):
-        # FROZEN-μ corrector flavor ONLY (mu_ckpt; wiki/corrdiff_fc.md): sims are a
-        # PHYS-ONLY regularizer (stage 3) — the div/curl matching term via
-        # phys.target=sims, in PHYSICAL space, gated per sample by the loader's
-        # availability mask. The JOINT flavor (joint_mean.enabled, also
-        # target_mode=mean_residual) falls through to the Option-B path below with
-        # its z-shipped sims child + in-step μ̄ rebase (wiki/joint.md).
-        # They never build the interpolant or a direct MSE (Option B stays off).
-        if xt_source != "stations":
-            raise ValueError("mean_residual: xt_source must stay 'stations' (sims never build the interpolant)")
-        if not sims_cfg:
-            return None
-        for bad in ("p_mask", "band_sigma", "lambda_sims", "lambda_station"):
-            if bad in sims_cfg:
-                raise ValueError(
-                    f"mean_residual: cfg.sims.{bad} is an Option-B key — the corrector's sims term is "
-                    "phys-only (phys.target=sims); only channel_vars / avail_min_frac / texture_gain apply"
-                )
-        if len(noise) != 1:
-            raise ValueError(f"mean_residual sims need a single noise stream; model has {noise}.")
-        pred_vars = (stream_vars.get(noise[0]) or [])[: raw_model.input_configs[noise[0]].size[0]]
-        sims_vars = list(sims_cfg.get("channel_vars") or ["u10", "v10"])
-        if sims_vars != ["u10", "v10"]:
-            raise ValueError(
-                f"mean_residual: sims.channel_vars must be [u10, v10] (the CurlDiv (u,v) pair, in order); "
-                f"got {sims_vars}"
-            )
-        missing = [v for v in sims_vars if v not in pred_vars]
-        if missing:
-            raise ValueError(f"mean_residual: sims.channel_vars {missing} not in prediction variables {pred_vars}.")
-        sup_cfg = next((c for c in cfg.dataset.get("datasets", {}).values() if c.get("supervise")), None)
-        if sup_cfg is None:
-            raise ValueError(
-                "mean_residual: cfg.sims set but the dataset has no supervise child (dataset=meta_fc_sims)"
-            )
-        if bool(sup_cfg.get("normalize", False)):
-            raise ValueError(
-                "mean_residual: the sims supervise child must set normalize: false — it ships PHYSICAL; "
-                "the loss residualizes it against the in-step μ and ÷s (r̃-units)"
-            )
-        # The shared isotropic const wind scale s: the matching term is computed in
-        # r̃-UNITS — (sims − μ)/s vs x̂₁ — so phys.weight (and texture_gain) calibrate
-        # 1:1 with the analysis campaign's z-space matching. Matching in physical
-        # units is the identical term × s² (div/curl commute with the scalar rescale).
-        from vernier.data.transforms import _mean_std
-
-        s_std = _mean_std(str(cfg.get("residual_stats_name", "stations_residual")), sims_vars)[1]
-        sims_spec = {
-            "key": "sims_target",
-            "avail_key": "sims_avail",
-            "idx": [pred_vars.index(v) for v in sims_vars],
-            "vars": sims_vars,
-            "space": "physical",  # what the CHILD ships; the loss converts to r̃-units in-step
-            "phys_only": True,
-            "avail_min_frac": float(sims_cfg.get("avail_min_frac", 0.5)),
-            "s_uv": float(s_std[0]),  # isotropic (u10 == v10, enforced by the stats funnel)
-            # texture_gain keeps its analysis-campaign meaning in the μ frame: the
-            # matching target is g·(sims − μ)/s — amplified deviation from the learned
-            # mean background (WindNinja under-textures; 2-2.5 was the July '26 frontier).
-            "texture_gain": float(sims_cfg.get("texture_gain", 1.0)),
-        }
-        if verbose:
-            print(
-                f"[sims] PHYS-ONLY (mean_residual) vars={sims_vars} idx={sims_spec['idx']} — physical child, "
-                f"matching in r̃-units (÷s={sims_spec['s_uv']}) texture_gain={sims_spec['texture_gain']} "
-                f"avail_min_frac={sims_spec['avail_min_frac']}; sims enter via phys.target=sims only"
-            )
-        return sims_spec
-    if float(sims_cfg.get("lambda_sims", 0.0)) > 0 or xt_source != "stations":
-        if cfg.get("target_mode", "absolute") not in ("residual", "mean_residual"):
-            raise ValueError("cfg.sims requires a residual target_mode (the sims target is a residual).")
-        if len(noise) != 1:
-            raise ValueError(f"cfg.sims (Option B) requires a single noise stream; model has {noise}.")
-        pred_vars = (stream_vars.get(noise[0]) or [])[: raw_model.input_configs[noise[0]].size[0]]
-        sims_vars = list(sims_cfg.get("channel_vars") or ["wind_speed"])
-        missing = [v for v in sims_vars if v not in pred_vars]
-        if missing:
-            raise ValueError(f"cfg.sims.channel_vars {missing} not in prediction variables {pred_vars}.")
-        sims_idx = [pred_vars.index(v) for v in sims_vars]
-        sim_chan_mask = torch.zeros(raw_model.input_configs[noise[0]].size[0], device=device)
-        sim_chan_mask[sims_idx] = 1.0
-        p_mask = float(sims_cfg.get("p_mask", 1.0))
-        if not 0.0 <= p_mask <= 1.0:
-            raise ValueError(f"cfg.sims.p_mask must be in [0, 1] (1 = ignore / dense); got {p_mask}")
-        # band_sigma is a pure PARAMETER of xt_source=bandsplit (the Gaussian crossover σ,
-        # px; λ½ ≈ 5.3σ) — it no longer switches the mode itself.
-        band_sigma = float(sims_cfg.get("band_sigma", 0.0))
-        if xt_source == "bandsplit" and not band_sigma > 0:
-            raise ValueError("xt_source=bandsplit needs sims.band_sigma > 0 (the Gaussian crossover σ, px)")
-        if band_sigma > 0 and xt_source != "bandsplit":
-            raise ValueError(
-                f"sims.band_sigma={band_sigma} only applies under xt_source=bandsplit (got {xt_source!r}) — "
-                "band_sigma>0 no longer selects the band interpolant by itself"
-            )
-        if xt_source == "sims" and not float(sims_cfg.get("lambda_sims", 1.0)) > 0:
-            raise ValueError("xt_source=sims trains on the dense sims FM loss — needs sims.lambda_sims > 0")
-        # The sims child's configured `name` (e.g. sims/residual/hrrr_an/${residual_mode}) IS the
-        # sims stats path — used for forward normalization (MetaNormalize, via the child) AND the
-        # inverse de-residualization in eval_sample_metrics, so sims never borrows the station
-        # residual stats. Falls back to the station residual stats if the child has no name.
-        sup_cfg = next((c for c in cfg.dataset.get("datasets", {}).values() if c.get("supervise")), None)
-        sims_resid_name = (
-            str(sup_cfg.name)
-            if (sup_cfg is not None and sup_cfg.get("name"))
-            else cfg.get("residual_stats_name", "stations_residual")
-        )
-        # UNIT FIX: the sims child is z-scored with its OWN stats table while the model's
-        # stream lives in the STATION-residual z-space (σ_station ≈ 2·σ_sims) — inserting
-        # sims_target raw into r_sim demands 2× the physical texture from every loss that
-        # consumes it (phys target=sims, L_sim, the bandinterp composite). Convert to the
-        # model's z-units at the source; eval-side de-residualization (its own two-table
-        # handling) is untouched.
-        model_resid_name = cfg.get("residual_stats_name", "stations_residual")
-        z_scale, z_offset = rescale_factors(sims_resid_name, model_resid_name, sims_vars)
-        # texture_gain: explicit amplitude dial on the (unit-correct) sims texture target.
-        # 1.0 = sims-faithful; WindNinja is known UNDER-textured vs real obs (station residuals
-        # carry ~2x the variance — wiki/evals.md), so >1 asks for more texture than the solver
-        # shows. 2.0 reproduces the pre-unit-fix behavior exactly (the accidental gain that
-        # taught structure). Applies to every consumer of r_sim.
-        texture_gain = float(sims_cfg.get("texture_gain", 1.0))
-        z_scale = [s * texture_gain for s in z_scale]
-        sims_spec = {
-            "key": "sims_target",
-            "idx": sims_idx,
-            "vars": sims_vars,
-            "resid_name": sims_resid_name,
-            "to_model_z": (
-                torch.tensor(z_scale, device=device).view(1, -1, 1, 1, 1),
-                torch.tensor(z_offset, device=device).view(1, -1, 1, 1, 1),
-            ),
-            "chan_w": (
-                torch.tensor([lw.get(v, 1.0) for v in sims_vars], device=device)
-                if any(v in lw for v in sims_vars)
-                else None
-            ),
-            "sim_chan_mask": sim_chan_mask.view(1, -1, 1, 1, 1),
-            "texture_gain": texture_gain,
-            "xt_source": xt_source,
-            "p_mask": p_mask,
-            "band_sigma": band_sigma,
-            "lambda_station": float(sims_cfg.get("lambda_station", 1.0)),
-            "lambda_sims": float(sims_cfg.get("lambda_sims", 1.0)),
-        }
-        if verbose:
-            mask_desc = (
-                f"p_mask={p_mask} (~{p_mask:.0%} pixels masked)" if random_mask_active(p_mask) else "no mask (dense)"
-            )
-            xt_desc = {
-                "stations": "xt_source=stations (STATION-ONLY x_t — sims enter via aux losses only)",
-                "sims": "xt_source=sims (dense sims FM target)",
-                "bandsplit": f"xt_source=bandsplit σ={band_sigma:.1f}px (composite target)",
-            }[xt_source]
-            print(
-                f"[sims] OPTION B vars={sims_vars} idx={sims_idx} resid_name={sims_resid_name!r} "
-                f"->model-z scale={[round(s, 3) for s in z_scale]} (texture_gain={texture_gain}) "
-                f"λ_station={sims_spec['lambda_station']} λ_sims={sims_spec['lambda_sims']} {mask_desc} "
-                f"(station off-station fill = residual_unsup_fill={cfg.get('residual_unsup_fill', 'zero')!r}) "
-                f"{xt_desc}"
-            )
-    return sims_spec
-
-
-def build_skin_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: torch.device, *, verbose=False):
-    """``cfg.skin`` → the auxiliary ECOSTRESS skin_t runtime spec (``None`` when
-    disabled). The supervised channel is fed only by a ``supervise: true`` ECOSTRESS child
-    (mirrors the sims child): the station loss never touches skin_t (stations carry no
-    skin_t obs → all-NaN target → all-False mask), and this spec drives a loss on that
-    channel gated by the child's per-cell availability mask. See the ``skin_ecostress``
-    master + wiki/data/ECOSTRESS.md.
-
-    Returned dict keys:
-      ``key``        — batch tensor key of the ECOSTRESS target (``skin_t_target``)
-      ``avail_key``  — batch key of the finiteness/coverage mask (``skin_t_avail``)
-      ``idx``        — model output-channel indices for the supervised channel
-      ``to_model_z`` — (scale, offset) rescaling the child's residual z-space to the
-                       model's (station-residual) z-space (identity when they share a table;
-                       identity and unused under ``loss: corr``)
-      ``resid_name`` — the child's residual stats path (for eval de-residualization)
-      ``lambda_skin``— loss weight (``cfg.skin.weight``)
-      ``var``        — the supervised channel's var name (``skin_t``, or ``t2m`` under corr)
-      ``target_var`` — the supervise child's var the target is read from (``skin_t``)
-      ``loss``       — ``"mse"`` (masked MSE in model z; the channel is the observed quantity)
-                       or ``"corr"`` (per-tile Pearson correlation over covered cells — the
-                       observation is a different quantity, e.g. LST guiding t2m; the child
-                       ships physical units via ``physical_target: true``, and the target is
-                       never merged into the station target)
-      ``min_cells``  — corr only: covered cells a tile needs to count
-    """
-    skin_cfg = cfg.get("skin")
-    if not skin_cfg:
-        return None
-    weight = float(skin_cfg.get("weight", 0.0))
-    if not weight > 0:
-        return None
-    if len(noise) != 1:
-        raise ValueError(f"cfg.skin requires a single noise stream; model has {noise}.")
-    pred_vars = (stream_vars.get(noise[0]) or [])[: raw_model.input_configs[noise[0]].size[0]]
-    skin_var = str(skin_cfg.get("channel_var", "skin_t"))
-    target_var = str(skin_cfg.get("target_var", skin_var))
-    loss_mode = str(skin_cfg.get("loss", "mse"))
-    if loss_mode not in ("mse", "corr"):
-        raise ValueError(f"cfg.skin.loss must be 'mse' or 'corr', got {loss_mode!r}")
-    if loss_mode == "mse" and target_var != skin_var:
-        raise ValueError(
-            f"cfg.skin.loss=mse supervises the channel with the SAME quantity: target_var={target_var!r} "
-            f"must equal channel_var={skin_var!r} (use loss: corr for a different observed quantity)"
-        )
-    if skin_var not in pred_vars:
-        raise ValueError(
-            f"cfg.skin.channel_var={skin_var!r} not in prediction variables {pred_vars} — add it to the "
-            "stations target + hrrr lr (output_channels) via dataset=meta_ecostress_skin."
-        )
-    skin_idx = [pred_vars.index(skin_var)]
-    # Discover the supervise child that ships the target var (its data_vars group key is the
-    # batch key prefix, e.g. {skin_t: [skin_t]} -> skin_t_target / skin_t_avail).
-    sup_key = sup_name = None
-    sup_physical = False
-    for c in cfg.dataset.get("datasets", {}).values():
-        if not c.get("supervise"):
-            continue
-        for gk, vs in (c.get("data_vars", {}) or {}).items():
-            if target_var in list(vs):
-                sup_key, sup_name = gk, (str(c.name) if c.get("name") else None)
-                sup_physical = bool(c.get("physical_target", False))
-                break
-        if sup_key is not None:
-            break
-    if sup_key is None:
-        raise ValueError(
-            f"cfg.skin is set but no supervise child provides {target_var!r} (dataset=meta_ecostress_skin adds it)."
-        )
-    if loss_mode == "corr" and not sup_physical:
-        raise ValueError(
-            f"cfg.skin.loss=corr needs the supervise child shipping {target_var!r} to set physical_target: true "
-            "(+ normalize: false): the observation is a different quantity from the channel, so there is no "
-            "background residual to form"
-        )
-    model_resid_name = cfg.get("residual_stats_name", "stations_residual")
-    if loss_mode == "corr":
-        resid_name = sup_name or "physical"
-        z_scale, z_offset = [1.0], [0.0]  # scale-free loss: the physical target is used as shipped
-    else:
-        from vernier.data.transforms import rescale_factors
-
-        resid_name = sup_name or model_resid_name
-        # Convert the child's residual z-space to the model's; identity when they share a
-        # table (the ECOSTRESS child reuses stations/residual/..., where skin_t was added).
-        z_scale, z_offset = rescale_factors(resid_name, model_resid_name, [skin_var])
-    skin_spec = {
-        "key": f"{sup_key}_target",
-        "avail_key": f"{sup_key}_avail",
-        "idx": skin_idx,
-        "to_model_z": (
-            torch.tensor(z_scale, device=device).view(1, -1, 1, 1, 1),
-            torch.tensor(z_offset, device=device).view(1, -1, 1, 1, 1),
-        ),
-        "resid_name": resid_name,
-        "lambda_skin": weight,
-        "var": skin_var,
-        "target_var": target_var,
-        "loss": loss_mode,
-        "min_cells": int(skin_cfg.get("min_cells", 64)),
-    }
-    if verbose:
-        if loss_mode == "corr":
-            print(
-                f"[skin] AUX ECOSTRESS {target_var} -> channel {skin_var} idx={skin_idx} key={skin_spec['key']!r} "
-                f"loss=corr (per-tile Pearson r over covered cells, min_cells={skin_spec['min_cells']}) λ={weight}; "
-                "physical target, never merged into the station target"
-            )
-        else:
-            print(
-                f"[skin] AUX ECOSTRESS {skin_var} idx={skin_idx} key={skin_spec['key']!r} "
-                f"resid_name={resid_name!r} ->model-z scale={[round(s, 3) for s in z_scale]} "
-                f"offset={[round(o, 3) for o in z_offset]} λ={weight} (masked FM loss gated by "
-                f"{skin_spec['avail_key']}; station loss never touches this channel)"
-            )
-    return skin_spec
-
-
-def build_mean_spec(cfg: DictConfig, raw_model, stream_vars, *, verbose=False):
-    """``cfg.joint_mean`` → the joint mean-corrector runtime spec (``None`` when
-    disabled). The config surgery lives in :func:`_apply_joint_mean` (load_cfg);
-    this validates the composed MODEL (clean mean head present) and resolves the
-    constants the train step needs. See wiki/joint.md."""
-    jm = cfg.get("joint_mean")
-    if not jm or not jm.get("enabled", False):
-        return None
-    flags = list(getattr(raw_model, "_clean_out_flags", []))
-    if not any(flags):
-        raise ValueError("joint_mean: model has no clean output head — compose via load_cfg (_apply_joint_mean)")
-    baseline = str(jm.get("baseline", "ema"))
-    if baseline not in ("ema", "model", "forecast", "analysis"):
-        raise ValueError(f"joint_mean.baseline must be ema|model|forecast|analysis, got {baseline!r}")
-    out_idx = flags.index(True)
-    sidx = raw_model._output_stream_indices[out_idx]
-    bg_stream = raw_model._node_input_names[raw_model.stream_names[sidx]][0]
-    primary = noise_stream_names(raw_model)[0]
-    fm_vars = list(stream_vars[primary] or [])
-    # The mean head spans the bg child's FULL variable list; the FM head may cover a
-    # SUBSET (e.g. joint_sims_uv: winds-only FM over a 4-var mean). fm_slice maps FM
-    # channels into mean channels (None when the lists coincide — the common case).
-    mean_vars = list(next(iter(cfg.dataset.datasets[bg_stream].data_vars.values())))
-    missing = [v for v in fm_vars if v not in mean_vars]
-    if missing:
-        raise ValueError(f"joint_mean: FM target vars {missing} missing from the {bg_stream!r} child {mean_vars}")
-    sl = [mean_vars.index(v) for v in fm_vars]
-    fm_slice = None if sl == list(range(len(mean_vars))) else sl
-    head_ch = int(raw_model.unpatchify_modules[out_idx].out_channels)
-    if head_ch != len(mean_vars):
-        raise ValueError(
-            f"joint_mean: clean mean head has {head_ch} channels but the {bg_stream!r} child "
-            f"carries {len(mean_vars)} vars {mean_vars} — they must match channel-for-channel"
-        )
-    if fm_slice is not None and str(jm.get("target", "analysis")) == "stations":
-        warnings.warn(
-            f"joint_mean.target=stations with FM vars {fm_vars} ⊂ mean vars {mean_vars}: the mean head's "
-            f"non-FM channels ({sorted(set(mean_vars) - set(fm_vars))}) get NO training signal (stations ship "
-            "FM vars only) — their Δ̂ stays ≈0 (zero-init) and the product degenerates to the raw forecast. "
-            "Use joint_mean.target=analysis for dense supervision of all mean channels."
-        )
-    spec = {
-        "n_noise": int(raw_model.n_noise_outputs),
-        "variables": fm_vars,
-        "mean_variables": mean_vars,
-        "fm_slice": fm_slice,
-        "bg_stream": bg_stream,
-        "bg_stats_name": str(cfg.dataset.datasets[bg_stream].name),
-        "an_key": "analysis_sup",
-        "an_resid_name": str(jm.an_residual_stats_name),
-        "resid_name": str(cfg.residual_stats_name),
-        "residual_mode": str(cfg.get("residual_mode", "nearest")),
-        "baseline": baseline,
-        "refresh_every": max(1, int(jm.get("refresh_every", 100))),
-        "target": str(jm.get("target", "analysis")),
-        "mean_grid": str(jm.get("mean_grid", "coarse")),
-        "lambda_an": float(jm.get("lambda_an", 1.0)),
-        "lambda_stn_mean": float(jm.get("lambda_stn_mean", 0.0)),
-    }
-    if verbose:
-        print(
-            f"[joint_mean] target={spec['target']} mean_grid={spec['mean_grid']} baseline={baseline} "
-            f"λ_an={spec['lambda_an']} λ_stn_μ={spec['lambda_stn_mean']} "
-            f"bg={bg_stream}({spec['bg_stats_name']}) Δ-z={spec['an_resid_name']!r} r-z={spec['resid_name']!r}"
-        )
-    return spec
-
-
 PRIOR_DIURNAL_META_KEYS: tuple[str, ...] = ("lat", "lon", "doy", "hour")
 
 
@@ -7823,48 +6106,6 @@ def prior_extra_meta_keys(cfg: DictConfig) -> tuple[str, ...]:
     if str(pc.get("alpha_source", "fixed")) == "cloud" or bool(pc.get("mo_psi", False)):
         return PRIOR_DIURNAL_META_KEYS
     return frame_keys
-
-
-# CurlDiv reductions whose value is invariant under a uniform rotation of the wind pair when
-# lam_div == lam_curl: rotating (u, v) by a rotates (div, curl) by a (div' = c·div + s·curl,
-# curl' = c·curl − s·div), so div² + curl² (l2) and the joint (div, curl) norm (fair_energy) are
-# unchanged; l1 / fair_crps score the coordinates separately and are not.
-_FRAME_INVARIANT_CURLDIV = ("l2", "fair_energy")
-
-
-def check_wind_frame_losses(cfg: DictConfig) -> None:
-    """Refuse the frame-sensitive kinematic losses under ``hrrr_wind_frame: earth``.
-
-    CurlDivLoss and the divergence regularizer differentiate along the GRID axes. On earth-relative
-    winds a CurlDiv term is still exact when it is rotation-invariant (equal div/curl weights with an
-    ``l2`` / ``fair_energy`` reduction — the angle varies by < 0.25° across a tile, so the field is a
-    uniform rotation to that accuracy), so only those are allowed; the divergence-only regularizer
-    (``div.weight``) is never invariant. Rather than rotating each loss input back to the grid, the
-    sensitive configurations raise (recipe D runs none of them). No-op in the grid frame."""
-    if cfg_wind_frame(cfg) != "earth":
-        return
-    why = "differentiates along the grid axes and is not rotation-invariant (wiki/data/wind_frame.md)"
-    phys = cfg.get("phys") or {}
-    if float(phys.get("weight", 0.0) or 0.0) > 0:
-        red = str(phys.get("reduction", "l2")).lower()
-        lam_d, lam_c = float(phys.get("lam_div", 1.0)), float(phys.get("lam_curl", 1.0))
-        if red not in _FRAME_INVARIANT_CURLDIV or lam_d != lam_c:
-            raise ValueError(
-                f"hrrr_wind_frame=earth: phys CurlDiv loss (reduction={red}, lam_div={lam_d}, lam_curl={lam_c}) {why}; "
-                f"use reduction in {_FRAME_INVARIANT_CURLDIV} with lam_div == lam_curl, or hrrr_wind_frame=grid"
-            )
-    ph = cfg.get("phys_head") or {}
-    if ph.get("variant") is not None and float(ph.get("struct_fc_weight", 0.0) or 0.0) > 0:
-        red = str(ph.get("struct_fc_reduction", "l2")).lower()
-        if red not in _FRAME_INVARIANT_CURLDIV:
-            raise ValueError(
-                f"hrrr_wind_frame=earth: phys_head struct CurlDiv loss (struct_fc_reduction={red}) {why}; "
-                f"use one of {_FRAME_INVARIANT_CURLDIV}, or hrrr_wind_frame=grid"
-            )
-    if float((cfg.get("div") or {}).get("weight", 0.0) or 0.0) > 0:
-        raise ValueError(
-            f"hrrr_wind_frame=earth: the divergence regularizer (div.weight > 0) {why}; use hrrr_wind_frame=grid"
-        )
 
 
 def conditioner_dtemp_source(cfg: DictConfig) -> dict[str, tuple[str, int, str]] | None:
@@ -7926,8 +6167,6 @@ def prior_extra_dataset_keys(cfg: DictConfig) -> tuple[str, ...]:
     ``need_dtemp_thermo`` (below): every dtemp-driven knob — including TIER-3a
     ``stab_alpha_k`` under ``projection=layers`` — ships the thermo child, else the
     configured prior would validate against a DIFFERENT (dtemp-inert) prior."""
-    from vernier.physics.prior_pins import gate_float
-
     pc = cfg.get("prior", {}) or {}
     if not prior_spec_active(cfg):
         return ()
@@ -7938,15 +6177,15 @@ def prior_extra_dataset_keys(cfg: DictConfig) -> tuple[str, ...]:
         keys = keys + (str(pc.get("wn_key", "wn")),)  # the WindNinja wind prior child
     wind_dtemp = (
         float(pc.get("c_temp", 0.0)) > 0
-        or gate_float(pc.get("stab_k", 0.0)) > 0
+        or float(pc.get("stab_k", 0.0)) > 0
         # TIER-3a Froude-blocking alpha is dtemp-driven too (build_prior_spec need_dtemp_wind)
         # — inert unless projection=layers|mesh, so gate it the same way.
-        or (str(pc.get("projection", "depth")) in ("layers", "mesh") and gate_float(pc.get("stab_alpha_k", 0.0)) > 0.0)
+        or (str(pc.get("projection", "depth")) in ("layers", "mesh") and float(pc.get("stab_alpha_k", 0.0)) > 0.0)
         or (bool(pc.get("mo_init", False)) and float(pc.get("mo_stab_k", 0.0)) != 0.0)
         or bool(pc.get("mo_psi", False))
     )
     # the bulk speed factor's stability term reads dtemp like the thermo knobs (build_prior_spec need_dtemp_speed)
-    speed_dtemp = gate_float(pc.get("speed_k1", 0.0)) != 0.0
+    speed_dtemp = float(pc.get("speed_k1", 0.0)) != 0.0
     thermo_dtemp = (
         float(tc.get("gamma_t_stab", 0.0)) > 0
         or float(tc.get("cold_pool_c", 0.0)) > 0
@@ -7962,7 +6201,7 @@ def prior_extra_dataset_keys(cfg: DictConfig) -> tuple[str, ...]:
     # UPPER-AIR child: the veering column (u80/v80) and/or the PBLH lid (blh). Mirrors
     # build_prior_spec's _need_veer / _need_blh gate — if these drift apart the validator
     # scores a DIFFERENT prior than the one configured (the hrrr_thermo lesson).
-    if bool(pc.get("veer", False)) or gate_float(pc.get("h0_blh_c", 0.0)) > 0.0:
+    if bool(pc.get("veer", False)) or float(pc.get("h0_blh_c", 0.0)) > 0.0:
         keys = keys + ("hrrr_upper",)
     if float(tc.get("coast_t", 0.0)) != 0.0 or float(tc.get("coast_td", 0.0)) != 0.0:
         keys = keys + ("coastal",)
@@ -8032,14 +6271,6 @@ _PHYS_HEAD_KEYS: frozenset[str] = frozenset(
         "rough_stream",
         "aef_stream",
         "fm_ref_gain",
-        "base_loss_weight",
-        "struct_fc_weight",
-        "struct_fc_reduction",
-        "struct_fc_energy_normalization",
-        "struct_band_weights",
-        "pair_corr_weight",
-        "log_s_weight",
-        "pair_min_pairs",
         "bg_input",  # UNet: the exact 100 m HRRR lift as the runtime `bg` input stream
         "prior_input_only",  # the prior is an input only; the delivered mean is the background
         "spec_weight",
@@ -8141,7 +6372,6 @@ def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: tor
     the model already receives (``hrrr`` + ``terrain`` conditioning) plus the
     ``roughness`` extra-key child — so it sees the SAME crops/flips as the
     target and no second data path exists to drift out of sync."""
-    from vernier.data.dummy import required_metadata_keys
     from vernier.data.transforms import _mean_std
     from vernier.physics import ThermoPriorConfig, WindPriorConfig
 
@@ -8191,8 +6421,7 @@ def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: tor
         raise ValueError(f"phys.target=prior needs elevation in the terrain child (have {terr_vars})")
     assert hrrr_child is not None and terr_child is not None  # the var checks above raise if either is missing
     rough_child = children.get("roughness")
-    # No roughness child: allowed only for a prior that does not read it (WindPriorConfig.uses_roughness(), checked
-    # once the config is built below; e.g. the materialized release, which ships no roughness).
+    # The prior reads no roughness: the child is optional.
     rough_key: str | None = None
     rough_vars: list[str] = []
     if rough_child is not None:
@@ -8216,15 +6445,9 @@ def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: tor
         gamma_td=float(tp_cfg.get("gamma_td", 0.0018)),
         # optional split dew-point lapse: gamma_td below coarse terrain, gamma_td_up above (null = one lapse)
         gamma_td_up=None if (_gtu := tp_cfg.get("gamma_td_up")) is None else float(_gtu),
-        cold_pool_c=float(tp_cfg.get("cold_pool_c", 0.0)),
         td_valley_k=float(tp_cfg.get("td_valley_k", 0.0)),
         td_valley_d=float(tp_cfg.get("td_valley_d", 150.0)),
         td_cap_grad=bool(tp_cfg.get("td_cap_grad", True)),
-        coast_t=float(tp_cfg.get("coast_t", 0.0)),
-        coast_td=float(tp_cfg.get("coast_td", 0.0)),
-        coast_L=float(tp_cfg.get("coast_L", 25000.0)),
-        lc_t=float(tp_cfg.get("lc_t", 0.0)),
-        lc_td=float(tp_cfg.get("lc_td", 0.0)),
         stab_dT0=float(tp_cfg.get("stab_dT0", 3.0)),
         l_coarse=float(tp_cfg.get("l_coarse", 3000.0)),
         td_cap=bool(tp_cfg.get("td_cap", True)),
@@ -8249,12 +6472,7 @@ def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: tor
         or tcfg.gamma_td > 0
         or (tcfg.gamma_td_up is not None and tcfg.gamma_td_up > 0)
         or tcfg.gamma_t_stab > 0
-        or tcfg.cold_pool_c > 0
         or tcfg.td_valley_k > 0
-        or tcfg.coast_t != 0.0
-        or tcfg.coast_td != 0.0
-        or tcfg.lc_t != 0.0
-        or tcfg.lc_td != 0.0
     )
     thermo_bg: dict[str, int] = {}
     if thermo_active:
@@ -8278,19 +6496,17 @@ def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: tor
     # the hrrr conditioner (de-normalized) — the loader's disjoint-source-vars check forbids the
     # same store feeding t2m twice, so a 4-channel recipe (hrrr carries t2m) MUST use a
     # skin_t-only thermo child (configs/prior_thermo_terrain.yaml).
-    from vernier.physics.prior_pins import gate_float as _gate_float
-
     thermo_key = None
     thermo_idx = None
     dtemp_t2m_hrrr: tuple[int, float, float] | None = None  # (hrrr idx, mean, std) when sourced from hrrr
     need_dtemp_wind = (
         float(prior_cfg.get("c_temp", 0.0)) > 0
-        or _gate_float(prior_cfg.get("stab_k", 0.0)) > 0
+        or float(prior_cfg.get("stab_k", 0.0)) > 0
         # TIER-3a: the stability-dependent layered alpha is dtemp-driven too — ship the
         # thermo child when it is on (projection=layers|mesh) so dtemp is available (else inert).
         or (
             str(prior_cfg.get("projection", "depth")) in ("layers", "mesh")
-            and _gate_float(prior_cfg.get("stab_alpha_k", 0.0)) > 0
+            and float(prior_cfg.get("stab_alpha_k", 0.0)) > 0
         )
         # mesh mo_stab_k (MO-Psi dose bend) is dtemp-driven too
         or (bool(prior_cfg.get("mo_init", False)) and float(prior_cfg.get("mo_stab_k", 0.0)) != 0.0)
@@ -8300,10 +6516,8 @@ def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: tor
     # the bulk speed factor's stability term (prior.speed_k1) reads dtemp like the thermo knobs: off the model's
     # own conditioner streams when they carry t2m + skin_t (the forecast at valid time, no analysis leak), else
     # the hrrr_thermo child
-    need_dtemp_speed = _gate_float(prior_cfg.get("speed_k1", 0.0)) != 0.0
-    need_dtemp_thermo = thermo_active and (
-        tcfg.gamma_t_stab > 0 or tcfg.cold_pool_c > 0 or tcfg.lc_t != 0.0 or tcfg.lc_td != 0.0
-    )
+    need_dtemp_speed = float(prior_cfg.get("speed_k1", 0.0)) != 0.0
+    need_dtemp_thermo = thermo_active and (tcfg.gamma_t_stab > 0)
     dtemp_cond: dict[str, tuple[str, int, float, float]] | None = None
     if need_dtemp_wind or need_dtemp_thermo or need_dtemp_speed:
         thermo_child = children.get("hrrr_thermo")
@@ -8354,7 +6568,7 @@ def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: tor
     upper_key = None
     upper_idx: dict[str, int] = {}
     _need_veer = bool(prior_cfg.get("veer", False))
-    _need_blh = _gate_float(prior_cfg.get("h0_blh_c", 0.0)) > 0.0
+    _need_blh = float(prior_cfg.get("h0_blh_c", 0.0)) > 0.0
     if _need_veer or _need_blh:
         upper_child = children.get("hrrr_upper")
         if upper_child is None:
@@ -8381,162 +6595,33 @@ def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: tor
                 "(80 m). Change the child's variables together with veer_z, or leave veer_z at 80."
             )
 
-    # Optional STATIC coastal child (dist_coast_km on the terrain grid): drives the thermo
-    # prior's marine-layer bias terms coast_t/coast_td (SIGNED amplitudes; != 0 activates).
-    # Same shipping contract as roughness — extra key, physical units, never a model input.
     coastal_key = None
     coastal_idx: int | None = None
-    if thermo_active and (tcfg.coast_t != 0.0 or tcfg.coast_td != 0.0):
-        coastal_child = children.get("coastal")
-        if coastal_child is None:
-            raise ValueError(
-                "prior.thermo.coast_t/coast_td != 0 needs the `coastal` dataset child (dist_coast_km) — "
-                "compose dataset=meta_prior_coastal_terrain (build the zarr with scripts/make_coastal_zarr.py)"
-            )
-        if bool(coastal_child.get("normalize", False)):
-            raise ValueError("the coastal child must be normalize: false (the prior wants physical km)")
-        coastal_key = next(iter(coastal_child.data_vars))
-        coastal_vars = list(next(iter(coastal_child.data_vars.values())))
-        if "dist_coast_km" not in coastal_vars:
-            raise ValueError(f"coastal child is missing dist_coast_km (have {coastal_vars})")
-        coastal_idx = coastal_vars.index("dist_coast_km")
-
-    # Optional STATIC land-cover thermal child ([lc_thermal, lc_thermal_coarse]): drives the
-    # day-gated lc_t/lc_td contrast terms (SIGNED; != 0 activates). Needs dtemp (gated above).
     landcover_key = None
     landcover_idx: list[int] | None = None
-    if thermo_active and (tcfg.lc_t != 0.0 or tcfg.lc_td != 0.0):
-        lc_child = children.get("landcover")
-        if lc_child is None:
-            raise ValueError(
-                "prior.thermo.lc_t/lc_td != 0 needs the `landcover` dataset child "
-                "([lc_thermal, lc_thermal_coarse]) — compose dataset=meta_prior_full_terrain "
-                "(build the zarr with scripts/make_landcover_zarr.py)"
-            )
-        if bool(lc_child.get("normalize", False)):
-            raise ValueError("the landcover child must be normalize: false (the prior wants raw susceptibility)")
-        landcover_key = next(iter(lc_child.data_vars))
-        lc_vars = list(next(iter(lc_child.data_vars.values())))
-        missing_lc = [v for v in ("lc_thermal", "lc_thermal_coarse") if v not in lc_vars]
-        if missing_lc:
-            raise ValueError(f"landcover child is missing {missing_lc} (have {lc_vars})")
-        landcover_idx = [lc_vars.index("lc_thermal"), lc_vars.index("lc_thermal_coarse")]
     # NOTE: alpha_net is the ONLY WindPriorConfig field intentionally absent here — it is an
     # nn.Module injected by calibrate_prior, not a yaml scalar. Every other field MUST be
     # forwarded; tests/test_prior_spec_completeness.py enforces this (the dropped-field family).
-    # Scalars whose yaml value is the string "auto" resolve from the mode-aware pin
-    # registry (configs/prior_pins.yaml) — the calibrated set differs per momentum mode.
-    from vernier.physics.prior_pins import PIN_SCALARS, pin_row_solve, region_key, resolve_auto_pins
-
-    if (
-        any(str(prior_cfg.get(k)) == "auto" for k in PIN_SCALARS)
-        and str(prior_cfg.get("projection", "depth")) != "mesh"
-    ):
-        raise ValueError(
-            "[prior-pins] 'auto' scalars require prior.projection=mesh — every registry row is a "
-            f"MESH fit (H0's meaning differs per projection); got projection={prior_cfg.get('projection')!r}. "
-            "Set the scalars explicitly for non-mesh projections."
-        )
-    # The run's CG solve: "auto" resolves the constants fitted on it (a converged registry row keeps its
-    # jacobi@200 constants, so rescoring a pre-2026-10-14 run rebuilds the prior it trained with).
-    _pc = str(prior_cfg.get("proj3d_precond", "jacobi"))
-    _run_solve = "fastpoisson" if _pc == "fastpoisson" else f"{_pc}@{int(prior_cfg.get('proj3d_iters', 200))}"
-    _pin_vals = resolve_auto_pins(
-        {k: prior_cfg.get(k) for k in PIN_SCALARS},
-        solve=_run_solve,
-        momentum_iters=int(prior_cfg.get("momentum_iters", 0)),
-        momentum_scheme=str(prior_cfg.get("momentum_scheme", "central")),
-        momentum_visc=float(prior_cfg.get("momentum_visc", 0.0)),
-        momentum_drag=float(prior_cfg.get("momentum_drag", 0.0)),
-        momentum_layers=bool(prior_cfg.get("momentum_layers", False)),
-        target_res_px=int(cfg.get("target_res_px", 0)),
-        region=region_key(cfg.get("region")),
-    )
-
-    def _pv(key: str, default: float) -> float:
-        return _pin_vals[key] if key in _pin_vals else float(prior_cfg.get(key, default))
-
-    if _pin_vals:
-        _row_solve = pin_row_solve(
-            momentum_iters=int(prior_cfg.get("momentum_iters", 0)),
-            momentum_scheme=str(prior_cfg.get("momentum_scheme", "central")),
-            momentum_visc=float(prior_cfg.get("momentum_visc", 0.0)),
-            momentum_drag=float(prior_cfg.get("momentum_drag", 0.0)),
-            momentum_layers=bool(prior_cfg.get("momentum_layers", False)),
-            target_res_px=int(cfg.get("target_res_px", 0)),
-            region=region_key(cfg.get("region")),
-            solve=_run_solve,
-        )
-        if _row_solve is not None and _row_solve != _run_solve:
-            warnings.warn(
-                f"[prior-pins] 'auto' resolved {sorted(_pin_vals)} from configs/prior_pins.yaml, whose row was "
-                f"fitted on the {_row_solve} solve, but this run uses {_run_solve}: set explicit constants "
-                "fitted on this solve (prior_catalog), or match the row's solve.",
-                stacklevel=1,
-            )
-
     pcfg = WindPriorConfig(
-        z_out=float(prior_cfg.get("z_out", 10.0)),
-        h_b=_pv("h_b", 100.0),
-        a_jh=float(prior_cfg.get("a_jh", 1.0)),
-        jh_enabled=bool(prior_cfg.get("jh_enabled", True)),
-        jh_L_c=float(prior_cfg.get("jh_L_c", 1000.0)),
-        jh_z0_rep=float(prior_cfg.get("jh_z0_rep", 0.03)),
-        k_cutoff_slope=float(prior_cfg.get("k_cutoff_slope", 0.3)),
-        projection=str(prior_cfg.get("projection", "depth")),
-        H0=_pv("H0", 1500.0),
+        H0=float(prior_cfg.get("H0", 1500.0)),
         proj3d_layers=int(prior_cfg.get("proj3d_layers", 3)),
-        # Absent keys mean the LEGACY solve (pre-2026-10-13 saved cfg.yaml files carry neither key and were
-        # trained on jacobi@200); new configs set fastpoisson / 1000 explicitly (configs/prior_terrain*.yaml).
         proj3d_iters=int(prior_cfg.get("proj3d_iters", 200)),
         proj3d_tol=float(prior_cfg.get("proj3d_tol", 1e-4)),
-        proj3d_precond=str(prior_cfg.get("proj3d_precond", "jacobi")),
-        proj3d_recon=str(prior_cfg.get("proj3d_recon", "central")),
-        proj3d_forcing=str(prior_cfg.get("proj3d_forcing", "full")),
         proj3d_remove=str(prior_cfg.get("proj3d_remove", "full")),
         proj3d_anom_l=float(prior_cfg.get("proj3d_anom_l", 3000.0)),
         proj3d_pad_px=int(prior_cfg.get("proj3d_pad_px", 0)),
         proj3d_terrain_sigma_px=float(prior_cfg.get("proj3d_terrain_sigma_px", 0.0)),
-        rough_coarse_d=bool(prior_cfg.get("rough_coarse_d", False)),
-        proj3d_alpha=_pv("proj3d_alpha", 1.0),
+        proj3d_alpha=float(prior_cfg.get("proj3d_alpha", 1.0)),
         proj3d_vgrowth=float(prior_cfg.get("proj3d_vgrowth", 1.0)),
-        mo_init=bool(prior_cfg.get("mo_init", False)),
-        mo_blend=float(prior_cfg.get("mo_blend", 1.0)),
         alpha_source=str(prior_cfg.get("alpha_source", "fixed")),
-        mo_psi=bool(prior_cfg.get("mo_psi", False)),
-        bg_prefilter=float(prior_cfg.get("bg_prefilter", 0.0)),
-        z0c_smooth_px=float(prior_cfg.get("z0c_smooth_px", 0.0)),
         momentum_iters=int(prior_cfg.get("momentum_iters", 0)),
         momentum_c=float(prior_cfg.get("momentum_c", 0.5)),
         momentum_floor=float(prior_cfg.get("momentum_floor", 0.5)),
-        momentum_visc=float(prior_cfg.get("momentum_visc", 0.0)),
-        momentum_scheme=str(prior_cfg.get("momentum_scheme", "central")),
-        momentum_layers=bool(prior_cfg.get("momentum_layers", False)),
         momentum_drag=float(prior_cfg.get("momentum_drag", 0.0)),
         momentum_drag_h=float(prior_cfg.get("momentum_drag_h", 0.0)),
-        momentum_drag_layers=str(prior_cfg.get("momentum_drag_layers", "all")),
-        momentum_tol=float(prior_cfg.get("momentum_tol", 0.0)),
-        veer=bool(prior_cfg.get("veer", False)),
-        veer_z=float(prior_cfg.get("veer_z", 80.0)),
-        # float(), NOT _gate_float: h0_blh_c is not a registry pin, so "auto" is meaningless
-        # for it and must raise rather than silently resolve to the gate's 1.0 sentinel.
-        h0_blh_c=float(prior_cfg.get("h0_blh_c", 0.0)),
-        h0_blh_min=float(prior_cfg.get("h0_blh_min", 300.0)),
-        h0_blh_max=float(prior_cfg.get("h0_blh_max", 6000.0)),
-        wn_solar_slope=bool(prior_cfg.get("wn_solar_slope", False)),
-        wn_surface_props=bool(prior_cfg.get("wn_surface_props", False)),
-        mo_stab_k=float(prior_cfg.get("mo_stab_k", 0.0)),
-        stab_alpha_k=_pv("stab_alpha_k", 0.0),
         speed_k0=float(prior_cfg.get("speed_k0", 0.0)),
         speed_k1=float(prior_cfg.get("speed_k1", 0.0)),
-        div_source_c=float(prior_cfg.get("div_source_c", 0.0)),
-        diurnal_c=float(prior_cfg.get("diurnal_c", 0.0)),
-        diurnal_c_night=float(prior_cfg.get("diurnal_c_night", 0.15)),
-        c_temp=float(prior_cfg.get("c_temp", 0.0)),
-        stab_k=_pv("stab_k", 0.0),
         stab_dT0=float(prior_cfg.get("stab_dT0", 3.0)),
-        rough_gamma=_pv("rough_gamma", 1.0),
-        veg_shear_c=float(prior_cfg.get("veg_shear_c", 0.0)),
     )
     # prior.alpha_net_weights: a fitted per-pixel AlphaNet (calibrate_prior.py --fit-alpha-net
     # output) replaces the scalar proj3d_alpha (alpha_source='learned'); frozen, eval only.
@@ -8564,12 +6649,6 @@ def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: tor
             raise ValueError(f"hrrr_cloud child is missing cloud_cover (have {cloud_vars})")
         cloud_idx = cloud_vars.index("cloud_cover")
     extra_meta = prior_extra_meta_keys(cfg)
-    if pcfg.diurnal_c > 0 and verbose:
-        added = sorted(set(extra_meta) - set(required_metadata_keys(raw_model)))
-        print(
-            f"[prior] diurnal_c={float(pcfg.diurnal_c):g} > 0: loader ships extra meta {added} for solar time "
-            "(read by the prior, NOT fed to the model) — callers pass extra_meta_keys=prior_extra_meta_keys(cfg)."
-        )
 
     def _t(vals):
         return torch.tensor(vals, device=device, dtype=torch.float32).view(1, -1, 1, 1, 1)
@@ -8645,14 +6724,6 @@ def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: tor
     elif _hf:
         _hf = {str(k): v for k, v in cast(dict, OmegaConf.to_container(_hf, resolve=True)).items()}
     hybrid_fine: dict | None = _hf or None
-    if rough_key is None and (
-        pcfg.uses_roughness() or (hybrid_fine and dataclasses.replace(pcfg, **hybrid_fine).uses_roughness())
-    ):
-        raise ValueError(
-            "phys.target=prior needs the `roughness` dataset child (z0/d/z0_coarse @100m) — "
-            "compose dataset=meta_prior_terrain (build the zarr with scripts/make_roughness_zarr.py); only a prior "
-            "that reads no roughness (rough_gamma 0, no vegetation shear / MO / momentum drag) runs without it"
-        )
     hybrid_octaves = int(prior_cfg.get("hybrid_octaves", 5))
     if hybrid_fine:
         _fields = {f.name for f in dataclasses.fields(WindPriorConfig)}
@@ -8818,10 +6889,7 @@ def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: tor
     if verbose:
         print(
             f"[prior] GPU-side physics target: uv_idx={spec['uv_idx']} dx={spec['dx']}m "
-            f"upsample={spec['upsample_mode']} jh={'on' if pcfg.jh_enabled else 'off'}(a_jh={pcfg.a_jh}) "
-            f"h_b={pcfg.h_b}(gamma={pcfg.rough_gamma}) projection={pcfg.projection}(H0={pcfg.H0}) "
-            f"div_source_c={pcfg.div_source_c} diurnal_c={pcfg.diurnal_c} "
-            f"c_temp={pcfg.c_temp} stab_k={pcfg.stab_k}(dT0={pcfg.stab_dT0}) veg_shear_c={pcfg.veg_shear_c} "
+            f"upsample={spec['upsample_mode']} H0={pcfg.H0} dT0={pcfg.stab_dT0} "
             f"thermo_child={'on' if thermo_key else 'off'} gain={spec['gain']} "
             f"— calibrate the scalars with scripts/calibrate_prior.py before trusting them (wiki/prior.md)"
         )
@@ -8829,9 +6897,6 @@ def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: tor
             print(
                 f"[prior] THERMO prior on {sorted(thermo_pred)}: gamma_t={tcfg.gamma_t} "
                 f"gamma_t_stab={tcfg.gamma_t_stab} gamma_td={tcfg.gamma_td} gamma_td_up={tcfg.gamma_td_up} "
-                f"cold_pool_c={tcfg.cold_pool_c} coast_t={tcfg.coast_t} coast_td={tcfg.coast_td} "
-                f"(L={tcfg.coast_L}m, child={'on' if coastal_key else 'off'}) "
-                f"lc_t={tcfg.lc_t} lc_td={tcfg.lc_td} (child={'on' if landcover_key else 'off'}) "
                 f"l_coarse={tcfg.l_coarse}m td_cap={tcfg.td_cap} "
                 f"— calibrate with scripts/calibrate_prior.py --fit-thermo [--fit-thermo-stab --night | --fit-coastal]"
             )
@@ -8979,8 +7044,6 @@ def _derived_background(
     batch: dict,
     cond_streams: dict,
     *,
-    mu_abs: torch.Tensor | None = None,
-    mu_z: torch.Tensor | None = None,
     ph_out: dict | None = None,
 ) -> tuple[torch.Tensor | None, bool]:
     """Select the endpoint loss's residual baseline and whether it is normalized.
@@ -8988,12 +7051,8 @@ def _derived_background(
     Registered residual targets subtract the loader's physical ``bg_lift``. Re-lifting
     the coarse conditioner changes absolute wind direction and therefore speed error,
     even though the same incorrect offset would be added to prediction and target.
-    Mean-residual and the wind-only physics-head codec keep their existing baselines.
+    The wind-only physics-head codec keeps its own baseline.
     """
-    if mu_abs is not None:
-        return mu_abs, False
-    if mu_z is not None:
-        return mu_z, True
     fallback = cond_streams.get(cfg.get("residual_bg_stream", "hrrr"))
     if (
         cfg.get("target_mode") != "residual"
@@ -9069,7 +7128,7 @@ def windninja_wind(
 def prior_physics_inputs(spec: dict, batch: dict, cond_streams: dict, pcfg) -> dict:
     """De-normalize the batch into the PHYSICAL-unit inputs the wind physics reads —
     terrain elevation [m], the HRRR wind pair [m/s] both raw and interpolated to the fine
-    grid, roughness ``z0``/``d``/``z0_coarse`` [m], the optional thermo/cloud children,
+    grid, the optional thermo/cloud children,
     and the solar meta — as one dict.
 
     Shared by :func:`prior_residual_core` (the loss-target / as-mean prior) and the
@@ -9114,13 +7173,6 @@ def prior_physics_inputs(spec: dict, batch: dict, cond_streams: dict, pcfg) -> d
     uv_construct = (
         torch.stack([u_bg, v_bg], dim=1) if spec.get("halo_inputs") and u_bg is not None and v_bg is not None else None
     )
-    if spec["rough_key"] is None:
-        # no roughness child: build_prior_spec allowed it only for a prior that does not read z0 / d / z0_coarse
-        # (WindPriorConfig.uses_roughness() False), so any finite field gives the same prior bit for bit
-        z0 = d = z0c = torch.ones_like(ele[:, :1])  # (B, 1, H, W)
-    else:
-        rough = batch[spec["rough_key"]].float()
-        z0, d, z0c = (rough[:, i] for i in spec["rough_idx"])  # (B, T_r, H, W), T_r=1 static
 
     # Prior-only thermo (physical Kelvin; coarse children ship native — the physics lifts
     # them). Present only when a dtemp knob > 0; the priors ignore both when off. The t2m
@@ -9271,8 +7323,7 @@ def prior_physics_inputs(spec: dict, batch: dict, cond_streams: dict, pcfg) -> d
     # (calibration) ships meta even at value 0 so gradient flow survives. The WN
     # cloud-alpha needs the same solar meta (zenith).
     if (
-        (torch.is_tensor(pcfg.diurnal_c) or pcfg.diurnal_c != 0.0)
-        or str(getattr(pcfg, "alpha_source", "fixed")) in ("cloud", "learned")
+        str(getattr(pcfg, "alpha_source", "fixed")) in ("cloud", "learned")
         or bool(getattr(pcfg, "mo_psi", False))
     ):
         meta = {k: batch[k].float().view(-1, 1, 1, 1) for k in ("lat", "lon", "doy", "hour")}
@@ -9312,9 +7363,6 @@ def prior_physics_inputs(spec: dict, batch: dict, cond_streams: dict, pcfg) -> d
         "uv_lr": uv if uv_construct is None else uv_construct,
         "u_bg": u_bg,
         "v_bg": v_bg,
-        "z0": z0,
-        "d": d,
-        "z0c": z0c,
         "t2m": t2m,
         "skin_t": skin_t,
         "cloud": cloud,
@@ -9360,16 +7408,6 @@ def thermo_prior_fields(spec: dict, batch: dict, pin: dict, tcfg=None) -> dict[s
         return x if x.shape[-2:] == (h, w) else upsample_hw(x, (h, w), mode)
 
     t_bg, td_bg = _bg("t2m"), _bg("td")
-    dist_ck = None
-    ck = spec.get("coastal_key")
-    if ck is not None and ck in batch:
-        dist_ck = batch[ck].float()[:, spec["coastal_idx"]]  # (B, 1, H, W) static, physical km
-    lc_dev = None
-    lk = spec.get("landcover_key")
-    if lk is not None and lk in batch:
-        lcb = batch[lk].float()
-        li, lci = spec["landcover_idx"]
-        lc_dev = lcb[:, li] - lcb[:, lci]  # sub-coarse thermal-susceptibility deviation
     # prior.terrain_halo: dh from the haloed terrain (the strata's dh); else compute_thermo_prior's own
     dh = None
     if pin.get("ele_halo") is not None:
@@ -9384,8 +7422,6 @@ def thermo_prior_fields(spec: dict, batch: dict, pin: dict, tcfg=None) -> dict[s
         upsample_mode=mode,
         t2m=pin["t2m"],
         skin_t=pin["skin_t"],
-        dist_coast_km=dist_ck,
-        lc_dev=lc_dev,
         dh=dh,
     )
     return {
@@ -9406,9 +7442,7 @@ def prior_residual_core(spec: dict, batch: dict, cond_streams: dict, pcfg, tcfg=
     pin = prior_physics_inputs(spec, batch, cond_streams, pcfg)
     (h, w), mode = pin["hw"], pin["mode"]
     ele, u_bg, v_bg = pin["ele"], pin["u_bg"], pin["v_bg"]  # hrrr is read by thermo_prior_fields
-    z0, d, z0c = pin["z0"], pin["d"], pin["z0c"]
-    t2m, skin_t, cloud, meta = pin["t2m"], pin["skin_t"], pin["cloud"], pin["meta"]
-    u_up, v_up, blh = pin["u_up"], pin["v_up"], pin["blh"]
+    t2m, skin_t, meta = pin["t2m"], pin["skin_t"], pin["meta"]
 
     if spec.get("uv_idx") is None:  # NO-WIND layout: only the thermo channels below
         u_p = v_p = None
@@ -9420,16 +7454,16 @@ def prior_residual_core(spec: dict, batch: dict, cond_streams: dict, pcfg, tcfg=
         u_p, v_p = pin["wn_uv"][0], pin["wn_uv"][1]
     else:
         kw = dict(
-            hw=(h, w), dx=spec["dx"], upsample_mode=mode, meta=meta, t2m=t2m, skin_t=skin_t, cloud=cloud,
-            u_up=u_up, v_up=v_up, blh=blh, rotation=pin["rotation"], elevation_halo=pin.get("ele_halo"),
+            hw=(h, w), dx=spec["dx"], upsample_mode=mode, meta=meta, t2m=t2m, skin_t=skin_t,
+            rotation=pin["rotation"], elevation_halo=pin.get("ele_halo"),
         )  # fmt: skip
-        u_p, v_p = compute_wind_prior(u_bg, v_bg, ele, z0, d, z0c, cfg=pcfg, **kw)
+        u_p, v_p = compute_wind_prior(u_bg, v_bg, ele, cfg=pcfg, **kw)
         if spec.get("hybrid_wn"):
             # fine bands from the WindNinja archive (background where it has no data)
             u_p, v_p = hybrid_wind(u_p, v_p, pin["wn_uv"][0], pin["wn_uv"][1], spec["hybrid_octaves"])
         elif spec.get("hybrid_fine"):
             cfg_f = dataclasses.replace(pcfg, **spec["hybrid_fine"])
-            u_f, v_f = compute_wind_prior(u_bg, v_bg, ele, z0, d, z0c, cfg=cfg_f, **kw)
+            u_f, v_f = compute_wind_prior(u_bg, v_bg, ele, cfg=cfg_f, **kw)
             u_p, v_p = hybrid_wind(u_p, v_p, u_f, v_f, spec["hybrid_octaves"])
     if u_p is None:
         b, t_dim = int(ele.shape[0]), int(pin["t_cond"])
@@ -9460,111 +7494,10 @@ def prior_residual_core(spec: dict, batch: dict, cond_streams: dict, pcfg, tcfg=
     return out
 
 
-def build_ws_spec(cfg: DictConfig, raw_model, stream_vars, noise, sims_spec=None, *, verbose=False):
-    """Derived wind-SPEED coherence spec (``cfg.ws``; ``weight=0`` disables): when
-    u10/v10 are trained as separate channels (NO wind_speed channel), also supervise
-    the speed ``|(u,v)|`` of the reconstructed absolute wind against the target's —
-    a magnitude-coherence term that counters the component-wise regression-to-the-
-    mean speed low-bias. The exact term lives in :func:`derived_ws_loss`."""
-    ws_cfg = cfg.get("ws", {}) or {}
-    weight = float(ws_cfg.get("weight", 0.0))
-    if weight <= 0:
-        return None
-    if cfg.get("target_mode", "absolute") not in ("residual", "mean_residual"):
-        raise ValueError("cfg.ws needs a residual target_mode (speed is taken on the de-residualized absolute wind).")
-    pred_vars = (stream_vars.get(noise[0]) or [])[: raw_model.input_configs[noise[0]].size[0]]
-    if not {"u10", "v10"} <= set(pred_vars):
-        raise ValueError(f"cfg.ws needs u10+v10 in the target variables (have {pred_vars}).")
-    if "wind_speed" in pred_vars:
-        raise ValueError(
-            "cfg.ws derives wind_speed from the u10/v10 channels — with an explicit wind_speed "
-            "channel it is already supervised directly; drop the channel or set ws.weight=0."
-        )
-    bg_stream = cfg.get("residual_bg_stream", "hrrr")
-    uv = (pred_vars.index("u10"), pred_vars.index("v10"))
-    if bg_stream not in raw_model.input_configs:
-        raise ValueError(f"cfg.ws needs the {bg_stream!r} conditioning stream (the residual background).")
-    if raw_model.input_configs[bg_stream].size[0] <= max(uv):
-        raise ValueError(
-            f"cfg.ws: {bg_stream!r} has {raw_model.input_configs[bg_stream].size[0]} channels but u10/v10 "
-            f"sit at {uv} — the background must mirror the target variables channel-for-channel."
-        )
-    sims_vars = list(sims_spec["vars"]) if sims_spec is not None else []
-    spec = {
-        "uv": uv,
-        "weight": weight,
-        "t_power": float(ws_cfg.get("t_power", 2.0)),
-        "warmup": max(int(ws_cfg.get("warmup_steps", 1000)), 1),
-        "residual_mode": cfg.get("residual_mode", "nearest"),
-        "resid_name": cfg.get("residual_stats_name", "stations_residual"),
-        # r_sim reaches the loop already converted to the model's z-units (to_model_z),
-        # so the station resid_name de-residualizes BOTH paths — no sims table here.
-        "sims_uv_ok": {"u10", "v10"} <= set(sims_vars),
-        "bg_stream": bg_stream,
-        "bg_stats_name": cfg.get("bg_stats_name", "hrrr_an"),
-    }
-    if verbose:
-        sims_desc = (
-            "n/a (no sims)"
-            if sims_spec is None
-            else ("sim path in model-z" if spec["sims_uv_ok"] else "NO u10/v10 in sims -> sim-path excluded")
-        )
-        print(
-            f"[ws] weight={weight} uv_idx={uv} t_power={spec['t_power']} warmup={spec['warmup']} "
-            f"resid={spec['resid_name']!r} sims={sims_desc}"
-        )
-    return spec
-
-
-def _apply_upsample_hrrr(cfg: DictConfig) -> list[str]:
-    """When ``cfg.upsample_hrrr`` is set, rewrite every coarse HRRR-family conditioning
-    stream (``hrrr``, ``hrrr_cond``) to be a GEOMETRIC CLONE of the noise stream ``xt`` in
-    SPACE: same spatial size, spatial ``resolution``, and spatial patchify ``patch`` (the
-    temporal dims are left untouched). EarthDiT derives every positional embedding from
-    each stream's ``InputConfig`` size/resolution + patch (computed once at construction),
-    so this makes the HRRR PE use the SAME fine token grid as xt. The HRRR DATA is upsampled
-    to match in the loader (:func:`vernier.data.fm_loader.build_loader`, via ``residual_mode``).
-
-    Must run BEFORE ``cfg.yaml`` is saved and the model is instantiated, so the saved config
-    + the standalone validator rebuild the identical fine-geometry model. Returns the list of
-    rewritten stream names (``[]`` when off). Idempotent (rewriting a fine stream is a no-op)."""
-    if not cfg.get("upsample_hrrr"):
-        return []
-    inputs = OmegaConf.select(cfg, "model.inputs")
-    nodes = OmegaConf.select(cfg, "model.nodes")
-    if inputs is None or nodes is None or "xt" not in inputs:
-        return []
-    xt = inputs["xt"]
-    xt_h, xt_w = int(xt.size[2]), int(xt.size[3])
-    xt_res = [float(r) for r in xt.resolution]
-    xt_patch = None  # the spatial patch of the noise stream's patchify node
-    for node in nodes.values():
-        if node.get("type") == "patchify" and "xt" in list(node.get("inputs", []) or []):
-            xt_patch = [int(p) for p in node.patch]
-            break
-    rewritten: list[str] = []
-    for st in list(inputs.keys()):
-        if not str(st).startswith("hrrr"):
-            continue
-        ic = inputs[st]
-        size = [int(v) for v in ic.size]
-        res = [float(v) for v in ic.resolution]
-        ic.size = [size[0], size[1], xt_h, xt_w]  # keep C + T; clone xt spatial extent
-        ic.resolution = [res[0], xt_res[1], xt_res[2]]  # keep temporal res; clone xt spatial res (100m)
-        if xt_patch is not None:
-            for node in nodes.values():
-                if node.get("type") == "patchify" and st in list(node.get("inputs", []) or []):
-                    p = [int(v) for v in node.patch]
-                    node.patch = [p[0], xt_patch[1], xt_patch[2]]  # keep temporal patch; clone xt spatial patch
-        rewritten.append(str(st))
-    return rewritten
-
-
 def run(cfg: DictConfig) -> None:
     refuse_split_mixed_temporal_region(resolve_regions(cfg))
     from vernier.metric_semantics import metric_semantics_config, stamp_metric_semantics
 
-    apply_deterministic_fgn(cfg)
     stamp_metric_semantics(cfg)
     distributed, rank, world_size, local_rank = ddp_setup()
     # Device: auto (cuda if available, else cpu) unless `device=` is set. Under
@@ -9589,14 +7522,6 @@ def run(cfg: DictConfig) -> None:
     distribute_val = distributed and bool(cfg.get("val", {}).get("multi_rank", True))
 
     _install_signal_handlers()
-
-    # upsample_hrrr: clone the HRRR conditioning stream(s) to the xt (noise) spatial
-    # geometry so their positional embeddings use the fine grid. Done BEFORE the cfg.yaml
-    # save + model instantiate so the saved config (and the standalone validator) rebuild
-    # the identical fine-geometry model. The data is upsampled in the loader (residual_mode).
-    _upsampled_hrrr = _apply_upsample_hrrr(cfg)
-    if _upsampled_hrrr and is_main(rank):
-        print(f"[upsample_hrrr] cloned {_upsampled_hrrr} to xt spatial geometry (PE uses the fine grid)")
 
     # --- run dir (rank 0 resolves + broadcasts the path) ---
     # load_dir → resume into that exact directory (full state).
@@ -9712,11 +7637,6 @@ def run(cfg: DictConfig) -> None:
 
     # --- model ---
     model = instantiate(cfg.model).to(device)
-    # ECOSTRESS LST bottleneck head (cfg.lst_head): attached to the raw model before DDP /
-    # compile / optimizer / EMA so it is synchronized and trained like any other weight.
-    from vernier.lst_head import attach_lst_head
-
-    attach_lst_head(cfg, model, device)
     if is_main(rank):
         n_params = sum(p.numel() for p in model.parameters()) / 1e6
         cond_attn = getattr(model, "conditionals_attention", None)
@@ -9739,28 +7659,11 @@ def run(cfg: DictConfig) -> None:
     # (2026-10-14): any eager region (graph break) inside the compiled DDP model — SyncBatchNorm, a
     # compiler.disable'd module — gave NaN gradients in all but the last block's parameters at init.
     raw_model = model
-    pixel_finetune = None
-    if cfg.get("finetune_pixeldit"):
-        from vernier.finetune_pixeldit import FineTunePixelDiT
-
-        pixel_finetune = FineTunePixelDiT(raw_model, cfg, resume=resume_ckpt is not None)
-    operational = None
-    if bool(cfg.trainer.get("operational_metrics", False)) and is_main(rank):
-        from vernier.operational_metrics import OperationalMetrics
-
-        operational = OperationalMetrics(raw_model, int(cfg.trainer.get("operational_metrics_every", 200)))
     _cond_up = str(cfg.get("cond_upsample_mode", cfg.get("residual_mode", "nearest")))
     if hasattr(raw_model, "cond_upsample_mode") and raw_model.cond_upsample_mode != _cond_up:
         if is_main(rank):
             print(f"[model] cond_upsample_mode {raw_model.cond_upsample_mode!r} -> {_cond_up!r}")
         raw_model.cond_upsample_mode = _cond_up
-    # Frozen stage-1 μ for the mean_residual corrector (None otherwise). Built on
-    # the RAW model before compile/DDP; the μ model itself is never wrapped.
-    from vernier.mean_residual import build_mu_spec, mean_residual_batch
-
-    mu_spec = build_mu_spec(cfg, raw_model, device, verbose=is_main(rank))
-    if mu_spec is not None and resolve_regions(cfg)["train"] is None:
-        raise ValueError("target_mode=mean_residual requires the real data path (train=<region>)")
     if cfg.trainer.compile:
         model = torch.compile(model)
     if distributed:
@@ -9804,14 +7707,6 @@ def run(cfg: DictConfig) -> None:
         # prefetch knob; falls back to the train value.
         eval_prefetch = int(cfg.val.get("prefetch_factor", prefetch_factor))
         if is_main(rank):
-            # Supervision-only dense targets (supervise=True) add fp32 bytes per
-            # sample (channels × primary T·H·W); their mask is on-GPU (0 shm).
-            _, _pt, _ph, _pw = (int(x) for x in next(iter(raw_model.input_configs.values())).size)
-            sims_numel = sum(
-                sum(len(v) for v in (ch.get("data_vars", {}) or {}).values()) * _pt * _ph * _pw
-                for ch in (cfg.dataset.get("datasets", {}) or {}).values()
-                if ch.get("supervise")
-            )
             _log_shm_budget(
                 raw_model,
                 world_size=world_size,
@@ -9822,25 +7717,10 @@ def run(cfg: DictConfig) -> None:
                 eval_workers=cfg.val.get("num_workers", 0) if val_enabled(cfg) else 0,
                 prefetch=prefetch_factor,
                 eval_prefetch=eval_prefetch,
-                extra_fp32_numel=sims_numel,
             )
-        check_wind_frame_losses(cfg)  # earth frame: refuse the frame-sensitive kinematic losses
-        _extra_keys: tuple[str, ...] = ()
-        if bool(cfg.get("div", {}).get("wn_ref", False)) and "wn" not in raw_model.input_configs:
-            _extra_keys = ("wn",)
-        # The prior/physics-head children (roughness + the thermo/cloud/coastal/landcover
-        # extras each dtemp- or distance-driven knob needs). ONE source of truth with the
-        # validator: this used to be a hand-inlined copy that had already drifted (it
-        # missed the stab_alpha_k / mo_init / mo_psi thermo conditions and used the old
-        # activation gate, so a physics-head run depended on inheriting phys.target=prior).
-        _extra_keys = _extra_keys + prior_extra_dataset_keys(cfg)
-        # Diurnal prior term needs solar-time metadata (lon etc.) shipped in the batch
-        # even though the model's embedders don't consume it — Option B in wiki/prior.md.
+        # Dataset children and metadata the prior needs beyond the model's own inputs.
+        _extra_keys = prior_extra_dataset_keys(cfg)
         _extra_meta_keys = prior_extra_meta_keys(cfg)
-        from vernier.lst_head import LST_META_KEYS, lst_head_active
-
-        if lst_head_active(cfg) and bool((cfg.get("lst_head") or {}).get("solar", True)):
-            _extra_meta_keys = tuple(dict.fromkeys((*_extra_meta_keys, *LST_META_KEYS)))  # solar geometry for the head
         from vernier.data.release.reader import release_train_loader
 
         # Index-addressed: global sample i is record i of the release's train split, the SAME on every rank /
@@ -9899,10 +7779,6 @@ def run(cfg: DictConfig) -> None:
                 cfg, raw_model, device=device, rank=rank, world_size=world_size, distribute_val=distribute_val
             )
 
-    geo_logger = geo_val_logger = geo_test_logger = None
-    _stop_log_after = int(cfg.get("stop_logging_after", 0))
-    _cov_log_every = int(cfg.get("coverage_log_every") or log_every)
-
     # --- flow matcher (torchcfm) ---
     matcher = instantiate(cfg.fm)
     # Training objective: `fm` (generative flow matching) or `regression` (deterministic
@@ -9934,10 +7810,7 @@ def run(cfg: DictConfig) -> None:
             f"[lr] base={cfg.optim.lr:.2e}  {lr_rule}-scaled for global_batch={global_batch} "
             f"({cfg.trainer.batch_size}×{world_size}) / base_batch={base_batch}  ->  peak_lr={peak_lr:.3e}"
         )
-    if pixel_finetune is not None:
-        _param_groups = pixel_finetune.parameter_groups()
-    else:
-        _param_groups = [{"params": list(raw_model.parameters())}]
+    _param_groups = [{"params": list(raw_model.parameters())}]
     optim = torch.optim.AdamW(
         _param_groups,
         lr=peak_lr,
@@ -10033,40 +7906,27 @@ def run(cfg: DictConfig) -> None:
             f"(restored RNG: torch={torch_restored}; next train sample index {resume_data_index})"
         )
 
-    # --- validation (in-loop flow-loss; sampled metrics live in vernier.validate) ---
+    # --- validation ---
     val_cfg = cfg.get("val", {})
     val_var_names = list(val_cfg.get("var_names")) if val_cfg.get("var_names") else None
-    # Inline FULL sampled validation (metrics + sample viz) logged to the training
-    # W&B run — for single-job runs (no separate validator). Default: auto = on
-    # exactly when we are NOT spawning a separate validator job.
+    # val.inline (default on): each validation pass also samples the model and logs the sampled metrics and
+    # figures to this run. Off: the pass logs the training objective on the val set only, and the sampled
+    # metrics come from running `python -m vernier.validate <run dir>` on the saved checkpoints.
     _inline_cfg = val_cfg.get("inline", None)
-    inline_val = (not bool(val_cfg.get("spawn_job", True))) if _inline_cfg is None else bool(_inline_cfg)
-    # LPIPS removed from the eval metric set (2026-07-22 cleanup): the primary-target
-    # image metrics are gone and the sims compare keeps ms_ssim only, so the AlexNet
-    # is never consulted — don't build it (val.lpips/lpips_net are inert).
-    inline_lpips_fn = None
+    inline_val = True if _inline_cfg is None else bool(_inline_cfg)
     if inline_val and eval_loader is not None:
         if is_main(rank):
             print(
                 f"[val] inline full validation ON (logs sampled metrics + viz to the training run; nfe={val_cfg.get('nfe', 100)})"
             )
 
-    # --- loss weighting / derived-normals / dense-sims specs (shared builders) ---
-    # Stream keys (e.g. xt_terrain) scale that stream's whole FM term; variable keys
-    # (t2m, wind_speed, elevation, ...) become per-CHANNEL multipliers in the masked
-    # MSE numerator. normals/sims specs are built by the SAME helpers the standalone
-    # validator uses, so train and val apply identical weighting + metrics.
+    # --- loss weighting (shared with the validator) ---
+    # Stream keys scale that stream's whole loss term; variable keys (t2m, wind_speed, ...) become
+    # per-channel multipliers in the masked loss numerator.
     lw, noise, stream_vars, loss_mult, chan_w = build_loss_weighting(cfg, raw_model, device, verbose=is_main(rank))
-    normals_spec = build_normals_spec(cfg, raw_model, lw, stream_vars, noise, device, verbose=is_main(rank))
-    sims_spec = build_sims_spec(cfg, raw_model, lw, stream_vars, noise, device, verbose=is_main(rank))
-    skin_spec = build_skin_spec(cfg, raw_model, stream_vars, noise, device, verbose=is_main(rank))
-    from vernier.lst_head import build_lst_head_spec, lst_head_loss
-
-    lst_spec = build_lst_head_spec(cfg, raw_model, stream_vars, noise, device, verbose=is_main(rank))
     prior_spec = build_prior_spec(cfg, raw_model, stream_vars, noise, device, verbose=is_main(rank))
     # --- deterministic wind physics head (cfg.phys_head; wiki/physics/head/wind_head.md) ---
     ph_spec = build_phys_head_spec(cfg, prior_spec, raw_model, verbose=is_main(rank))
-    ws_spec = build_ws_spec(cfg, raw_model, stream_vars, noise, sims_spec, verbose=is_main(rank))
     derived_spec = build_derived_loss_spec(
         cfg,
         list(stream_vars.get(noise[0]) or [])[: raw_model.input_configs[noise[0]].size[0]],
@@ -10088,74 +7948,12 @@ def run(cfg: DictConfig) -> None:
                 f"[wind-crps] + twCRPS speed term: weight {twcrps_term[0]}, threshold {twcrps_term[1]} m/s "
                 "(no extra count slot)"
             )
-    if ws_spec is not None and sims_spec is not None and sims_spec["xt_source"] == "sims" and not ws_spec["sims_uv_ok"]:
-        raise ValueError(
-            "ws under xt_source=sims needs u10+v10 in sims.channel_vars (the speed target is the sims field)"
-        )
-    # --- joint mean-corrector (cfg.joint_mean; wiki/joint.md) ---
-    mean_spec = build_mean_spec(cfg, raw_model, stream_vars, verbose=is_main(rank))
-    if mean_spec is not None and sims_spec is not None and sims_spec["xt_source"] != "stations":
-        raise ValueError(
-            "joint_mean + sims supports xt_source=stations only — sims enter via the phys "
-            "div/curl matching term (δ_sim rebased onto μ̄), not the FM interpolant"
-        )
-    baseline_net = None
-    if mean_spec is not None and mean_spec["baseline"] == "ema":
-        # Persistent EMA baseline copy: refreshed from ema.shadow every
-        # refresh_every steps (NOT the per-step ema_weights state_dict swap).
-        # Derived state — rebuilt from the (resumed) shadow, nothing to checkpoint.
-        baseline_net = copy.deepcopy(raw_model).eval().requires_grad_(False)
-        baseline_net.load_state_dict(ema.shadow, strict=False)
-
-    # --- physics regularizer setup (cfg.phys; weight=0 disables) ---
-    # Two dense texture terms share the block: `weight` — CurlDivLoss on the WIND channels
-    # (curl/div = the vector field's first-derivative invariants); `scalar_weight` —
-    # GradBandLoss on the t2m/td channels (a scalar's first-derivative content is its
-    # gradient), matched against the THERMO prior (target=prior only — the one dense
-    # scalar reference that exists). Same band ladder, t gate, and warmup machinery.
-    phys_cfg = cfg.get("phys", {})
-    phys_weight = float(phys_cfg.get("weight", 0.0))
-    phys_scalar_weight = float(phys_cfg.get("scalar_weight", 0.0))
-    # ROBUST station FM loss (independent of the phys reg term above): an endpoint-space
-    # Huber cap on the masked station velocity term (see station_fm_loss). 0.0 = OFF =
-    # byte-identical plain MSE. δ>0 caps the per-cell gradient once the endpoint error
-    # |ê|=(1−t)|e| exceeds δ (z-units; wind residual std ~2.5 m/s → δ=1.0 ≈ 2.5 m/s slack).
-    phys_station_huber_delta = float(phys_cfg.get("station_huber_delta", 0.0))
-    if phys_station_huber_delta > 0 and is_main(rank):
-        print(
-            f"[phys] station FM loss: robust Huber ON — station_huber_delta={phys_station_huber_delta} "
-            "(endpoint-space cap, z-units; ~2.5 m/s per unit). 0.0 = plain MSE."
-        )
-    phys_any = phys_weight > 0 or phys_scalar_weight > 0
     prior_as_mean = bool((cfg.get("prior", {}) or {}).get("as_mean", False))
     if prior_as_mean:
-        # PRIOR-AS-MEAN (Stage 3): the physics moves from the loss into the target's
-        # baseline. On SHIFTED channels the only valid dense regularizer is zero-target
-        # damping; matching (target=prior/sims) stays allowed on channels the shift does
-        # NOT cover (prior.as_mean_vars) — the per-variable HYBRID: thermo shifted +
-        # damped, wind matched at full strength (the proven texture recipe).
+        # The prior is the target's baseline on the shifted channels.
         assert prior_spec is not None and prior_spec.get("as_mean")
-        _shifted = set(prior_spec.get("as_mean_vars") or [])
-        _tgt = str(phys_cfg.get("target", "zero"))
-        _stgt = str(phys_cfg.get("scalar_target") or _tgt)
-        if phys_weight > 0 and _tgt != "zero" and ({"u10", "v10"} & _shifted):
-            raise ValueError(
-                "prior.as_mean shifts the wind channels — phys.target="
-                f"{_tgt!r} would count the prior twice on u10/v10. Either set phys.target=zero "
-                "(damping) or restrict the shift with prior.as_mean_vars=[t2m, td]"
-            )
-        if phys_scalar_weight > 0 and _stgt != "zero" and (set(prior_spec.get("thermo_pred") or {}) & _shifted):
-            raise ValueError(
-                "prior.as_mean shifts t2m/td — scalar matching against the thermo prior would "
-                "count it twice. Set phys.scalar_target=zero (damping) for the shifted channels"
-            )
-        if float((cfg.get("ws", {}) or {}).get("weight", 0.0)) > 0:
-            raise ValueError(
-                "prior.as_mean: cfg.ws reconstructs absolute wind against the interp background "
-                "and is not shift-aware yet — set ws.weight=0"
-            )
-        if cfg.get("target_mode") != "residual" or cfg.get("joint_mean", {}).get("enabled", False):
-            raise ValueError("prior.as_mean needs plain target_mode=residual (no joint_mean/mean_residual)")
+        if cfg.get("target_mode") != "residual":
+            raise ValueError("prior.as_mean needs target_mode=residual")
         if str(cfg.get("residual_unsup_fill", "zero")) != "zero":
             raise ValueError(
                 "prior.as_mean requires residual_unsup_fill=zero: the shift re-centers STATION cells on the "
@@ -10163,178 +7961,10 @@ def run(cfg: DictConfig) -> None:
                 "conventions (stations prior-centered, off-station interp-centered) and eval's blanket prior "
                 "add-back would double-count off-station"
             )
-        if sims_spec is not None and ({"u10", "v10"} & _shifted):
-            raise ValueError(
-                "prior.as_mean on the WIND channels is untested with a sims child — restrict "
-                "prior.as_mean_vars to the thermo channels or drop cfg.sims"
-            )
-        # val.spawn_job is allowed: the standalone validator is shift-aware since
-        # 2026-07-24 (builds prior_spec, ships the prior's extra keys, adds the
-        # prior back in both the metric and figure paths).
-    if phys_any:
-        if cfg.get("target_mode", "absolute") not in ("residual", "mean_residual"):
-            raise ValueError(
-                "phys loss is a zero-target prior on the RESIDUAL's derivatives; "
-                "needs target_mode=residual or mean_residual"
-            )
-        phys_vars = val_var_names or ["t2m", "td", "u10", "v10"]
-        if not {"u10", "v10"} <= set(phys_vars):
-            raise ValueError(f"phys loss needs u10+v10 in the target variables (have {phys_vars})")
-        phys_target = str(phys_cfg.get("target", "zero"))
-        if phys_target not in ("zero", "sims", "prior"):
-            raise ValueError(f"phys.target must be 'zero', 'sims' or 'prior', got {phys_target!r}")
-        if phys_target == "prior":
-            assert prior_spec is not None  # built (and config-validated) above whenever target=prior
-        if phys_target == "sims" and sims_spec is None:
-            raise ValueError("phys.target=sims matches div/curl against the dense sims target — needs cfg.sims")
-        if phys_target == "sims" and not {"u10", "v10"} <= set(sims_spec["vars"]):
-            raise ValueError(
-                f"phys.target=sims needs u10+v10 in sims.channel_vars (have {sims_spec['vars']}) — "
-                "the sims velocity target must carry the wind components"
-            )
-        phys_uv = (phys_vars.index("u10"), phys_vars.index("v10"))
-        phys_bands = phys_cfg.get("band_weights")
-        if phys_cfg.get("pool"):
-            raise ValueError("phys.pool was removed (July '26) — use phys.band_weights; see wiki/spectral.md")
-        phys_t_max = float(phys_cfg.get("t_max", 0.9))
-        phys_t_power = float(phys_cfg.get("t_power", 0.0))
-        phys_warmup = max(int(phys_cfg.get("warmup_steps", 1000)), 1)
-    if phys_weight > 0:
-        phys_op = CurlDivLoss(
-            lam_div=float(phys_cfg.get("lam_div", 1.0)),
-            lam_curl=float(phys_cfg.get("lam_curl", 1.0)),
-            band_weights=phys_bands,
-            reduction=str(phys_cfg.get("reduction", "l2")),
-        ).to(device)
-        if is_main(rank):
-            if phys_bands is not None:
-                scale = f"band_weights={phys_op.band_weights} (band1=COARSE -> band{phys_op.J + 1}=FINEST 200-400m)"
-            else:
-                scale = "single-scale (full-res)"
-            print(
-                f"[phys] weight={phys_weight} target={phys_target} uv_idx={phys_uv} {scale} "
-                f"reduction={phys_op.reduction} lam_div={phys_op.lam_div} "
-                f"lam_curl={phys_op.lam_curl} t_max={phys_t_max} "
-                f"t_power={phys_t_power} warmup={phys_warmup}"
-            )
-    phys_scalar_idx: list[int] = []
-    phys_scalar_target = "zero"
-    if phys_scalar_weight > 0:
-        # scalar_target decouples the t2m/td term from the wind term (hybrid recipes):
-        # default = phys.target; "zero" = damping (as-mean only), "prior" = matching.
-        phys_scalar_target = str(phys_cfg.get("scalar_target") or phys_target)
-        if phys_scalar_target not in ("zero", "prior"):
-            raise ValueError(f"phys.scalar_target must be 'zero' or 'prior', got {phys_scalar_target!r}")
-        if phys_scalar_target == "zero" and not prior_as_mean:
-            raise ValueError(
-                "phys.scalar_target=zero (t2m/td gradient damping) is only meaningful under prior.as_mean — "
-                "with an interp baseline a zero target fights real lapse structure"
-            )
-        if phys_scalar_target == "prior" and phys_target not in ("prior", "zero"):
-            raise ValueError("phys.scalar_target=prior needs the prior spec — pair with phys.target=prior or zero")
-        if prior_spec is None:
-            raise ValueError("phys.scalar_weight needs the prior spec — set phys.target=prior or prior.as_mean=true")
-        if not prior_spec.get("thermo_pred"):
-            raise ValueError(
-                "phys.scalar_weight > 0 but the thermo prior is inactive — the recipe must predict t2m/td with "
-                "prior.thermo.gamma_t/gamma_td > 0 (compose the prior_thermo_terrain master)"
-            )
-        phys_scalar_idx = sorted(prior_spec["thermo_pred"].values())
-        scalar_bands = phys_cfg.get("scalar_band_weights") or phys_bands
-        phys_scalar_op = GradBandLoss(band_weights=scalar_bands).to(device)
-        if is_main(rank):
-            svars = sorted(prior_spec["thermo_pred"], key=prior_spec["thermo_pred"].get)
-            scale = (
-                f"band_weights={phys_scalar_op.band_weights}" if scalar_bands is not None else "single-scale (full-res)"
-            )
-            _sdesc = (
-                "zero-target |grad|^2 damping (as-mean)"
-                if phys_scalar_target == "zero"
-                else f"|grad|^2 matching vs the thermo prior (thermo_gain={prior_spec.get('thermo_gain', 1.0)})"
-            )
-            print(
-                f"[phys] scalar_weight={phys_scalar_weight} scalar_target={phys_scalar_target} vars={svars} "
-                f"idx={phys_scalar_idx} {scale} t_max={phys_t_max} t_power={phys_t_power} warmup={phys_warmup} "
-                f"— {_sdesc}"
-            )
-
-    # --- divergence regularizer setup (cfg.div; weight=0 disables) ---
-    # wn_ref=false: zero-divergence prior — penalizes (∂u/∂x + ∂v/∂y)². wn_ref=true:
-    # divergence MATCHING — penalizes (div(pred) - div(windninja))² against the `wn`
-    # child (model input or dataset-only, shipped via extra_keys). Works with ANY
-    # target_mode (absolute or residual) and ANY objective (regression or fm).
-    # Requires u10+v10 in the target variables (and, for wn_ref, in the wn stream).
-    div_cfg = cfg.get("div", {})
-    div_weight = float(div_cfg.get("weight", 0.0))
-    div_uv: tuple[int, int] = (0, 0)
-    div_pool = 1
-    div_warmup = 1
-    div_wn_ref = False
-    div_wn_uv: tuple[int, int] = (0, 0)
-    if div_weight > 0:
-        div_vars = val_var_names or ["t2m", "td", "u10", "v10"]
-        if not {"u10", "v10"} <= set(div_vars):
-            raise ValueError(f"div loss needs u10+v10 in the target variables (have {div_vars})")
-        div_uv = (div_vars.index("u10"), div_vars.index("v10"))
-        div_pool = int(div_cfg.get("pool", 1))
-        div_warmup = max(int(div_cfg.get("warmup_steps", 500)), 1)
-        div_wn_ref = bool(div_cfg.get("wn_ref", False))
-        if div_wn_ref:
-            has_wn_data = "wn" in raw_model.input_configs or "wn" in cfg.dataset.get("datasets", {})
-            if not has_wn_data:
-                raise ValueError(
-                    "div.wn_ref=true requires a 'wn' dataset child (model input or dataset-only) with u10+v10"
-                )
-            wn_vars: list[str] = []
-            for ds_name, ds_cfg in cfg.dataset.datasets.items():
-                if ds_name == "wn":
-                    for _dv_key, dv_list in ds_cfg.get("data_vars", {}).items():
-                        wn_vars = list(dv_list)
-                        break
-                    break
-            if not {"u10", "v10"} <= set(wn_vars):
-                raise ValueError(f"div.wn_ref=true requires u10+v10 in the wn stream (have {wn_vars})")
-            div_wn_uv = (wn_vars.index("u10"), wn_vars.index("v10"))
-        if is_main(rank):
-            ref_str = f" wn_ref=True wn_uv={div_wn_uv}" if div_wn_ref else ""
-            print(f"[div] weight={div_weight} uv_idx={div_uv} pool={div_pool} warmup={div_warmup}{ref_str}")
-
-    # --- reconstruction L1 auxiliary loss (cfg.recon_l1; weight=0 disables) ---
-    recon_l1_cfg = cfg.get("recon_l1", {})
-    recon_l1_weight = float(recon_l1_cfg.get("weight", 0.0))
-    recon_l1_warmup = max(int(recon_l1_cfg.get("warmup_steps", 500)), 1)
-    if recon_l1_weight > 0 and regression:
-        if is_main(rank):
-            print("[recon_l1] WARNING: recon_l1 is FM-only (reconstruction needs velocity); ignoring for regression")
-        recon_l1_weight = 0.0
-    if recon_l1_weight > 0 and is_main(rank):
-        print(f"[recon_l1] weight={recon_l1_weight} warmup={recon_l1_warmup} (t-weighted masked L1 on x1_hat)")
-
-    # --- WindNinja conditioning dropout (cfg.wn_dropout; 0 disables) ---
-    wn_dropout_p = float(cfg.get("wn_dropout", 0.0))
-    has_wn_stream = "wn" in raw_model.input_configs
-    if wn_dropout_p > 0 and not has_wn_stream:
-        if is_main(rank):
-            print("[wn_dropout] WARNING: wn_dropout > 0 but model has no 'wn' input — ignoring")
-        wn_dropout_p = 0.0
-    if wn_dropout_p > 0 and is_main(rank):
-        print(f"[wn_dropout] p={wn_dropout_p} (train only; val always uses full wn)")
-    if has_wn_stream and sims_spec is not None and wn_dropout_p == 0 and is_main(rank):
-        # Same WindNinja data conditions the model AND supervises it (cfg.sims): with
-        # wn_dropout=0 the model can shortcut by copying its conditioning, and the
-        # sims-side val metrics stop being independent of the input.
-        print(
-            "[wn] WARNING: 'wn' is a conditioning stream AND cfg.sims supervises from the same "
-            "sims data with wn_dropout=0 — the model can copy its conditioning. Set wn_dropout>0 "
-            "unless this shortcut is deliberate."
-        )
 
     stats_fp = open(out_dir / "stats.jsonl", "a") if is_main(rank) else None
     best_score = best_score_resumed  # carried into checkpoints; best.pt now lives in vernier.validate
     ephemeral_every = int(cfg.trainer.get("ephemeral_save_every", 0))
-    # Spawn the standalone validation Beaker job (sampled metrics + viz + best.pt),
-    # once per run, best-effort. No-op outside Beaker / when disabled.
-    _maybe_launch_val_job(cfg, out_dir, rank)
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
 
@@ -10400,7 +8030,6 @@ def run(cfg: DictConfig) -> None:
     data_index = resume_data_index
     global_batch = int(cfg.trainer.batch_size) * world_size
 
-    _repro_n = int(cfg.trainer.get("repro_dump_steps", 0) or 0)
     _nonfinite_reports = 0
     _stop_at = int(cfg.trainer.get("stop_at_step", 0) or 0)
 
@@ -10488,16 +8117,9 @@ def run(cfg: DictConfig) -> None:
                 dist.all_reduce(_dw[:1], op=dist.ReduceOp.MAX)
                 dist.all_reduce(_dw[1:], op=dist.ReduceOp.SUM)
                 data_wait_max_s, data_wait_mean_s = float(_dw[0]), float(_dw[1]) / world_size
-            # Geo-coverage logger: pop the centroid + exact crop offset (always — the loader
-            # keeps emitting them) and accumulate. Once past stop_logging_after, drop the
-            # loggers so the whole count/render path is dead (only the popped no-op remains).
-            _cps = batch.pop("sample_centroid", None)  # CPU (B,2) projected
-            _crop = batch.pop("crop_px", None)  # CPU (B,4) (oi,oj,th,tw), absent if no crop stage
-            if geo_logger is not None:
-                if step > _stop_log_after:
-                    geo_logger = geo_val_logger = None
-                elif _cps is not None:
-                    geo_logger.accumulate(_cps.numpy(), step, crop_px=(None if _crop is None else _crop.numpy()))
+            # Per-sample bookkeeping the loader emits; not model inputs.
+            batch.pop("sample_centroid", None)
+            batch.pop("crop_px", None)
             batch = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
             targets, masks, metadata, cond_streams = split_batch(batch, raw_model)
             derived_prior_shift = None
@@ -10531,12 +8153,6 @@ def run(cfg: DictConfig) -> None:
             # station mode (vernier/data/dataset.py); absent -> no-op (dummy/gridded paths).
             if _train_compact is not None:  # non-None iff _train_subset is
                 _accum_station_exposure(_train_compact, _train_stn_seen, _train_stn_hours, batch, mask)
-            # mean_residual: frozen-μ forward (no_grad) → rewrite the physical-obs
-            # target to the z-scored μ-residual in place + inject the `mu` cond
-            # stream. Everything downstream (interpolant, losses) is unchanged.
-            mu_abs = None
-            if mu_spec is not None:
-                mu_abs = mean_residual_batch(mu_spec, targets, masks, metadata, cond_streams)
             if step == 0 and is_main(rank):
                 # One-time confirmation that the DATA side delivers every stream the
                 # model expects, with the right shapes (e.g. hrrr_cond -> [B,5,1,9,9]).
@@ -10546,7 +8162,6 @@ def run(cfg: DictConfig) -> None:
                 )
                 print(f"[data] first batch — metadata keys: {sorted(metadata)}")
             extra_log: dict[str, float] = {}
-            mu_z = obs_z = delta0 = None  # joint_mean state (mean_residual mode)
             train_idx = batch.get("idx")  # global sample indices (index-addressed loader); None = dummy path
             t_idx = None  # per-index flow time (None: the matcher draws t itself)
             if not regression:
@@ -10557,148 +8172,28 @@ def run(cfg: DictConfig) -> None:
                     t_idx = _indexed_time(train_idx, train_noise_seed, device, targets[primary].dtype)
                 else:
                     x0s = {k: torch.randn_like(v) for k, v in targets.items()}
-                if mean_spec is not None:
-                    # JOINT mean-residual (wiki/joint.md): detached baseline Δ̄ →
-                    # μ̄ = fc + s_an·Δ̄ → in-step FM target r̃ = obs − U(μ̄) at
-                    # station cells, physical-residual 0 ("trust μ") elsewhere.
-                    # Zero-init head ⇒ Δ̄≈0 early ⇒ r̃ starts at today's obs − U(fc).
-                    # Runs BEFORE the sims branch so r_sta below is already μ̄-based.
-                    from vernier.data.transforms import mean_correct, mean_residualize
-
-                    delta0 = mean_delta_baseline(
-                        mean_spec, baseline_net, raw_model, x0s, batch, metadata, cond_streams, amp
-                    )
-                    obs_z = targets[primary].float()
-                    mu_phys, mu_z = mean_correct(
-                        delta0 if delta0 is not None else 0.0,
-                        cond_streams[mean_spec["bg_stream"]].float(),
-                        variables=mean_spec["mean_variables"],
-                        an_resid_name=mean_spec["an_resid_name"],
-                        hrrr_name=mean_spec["bg_stats_name"],
-                    )
-                    if (sl_m := mean_spec["fm_slice"]) is not None:  # FM ⊂ mean vars (uv master)
-                        mu_phys, mu_z = mu_phys[:, sl_m], mu_z[:, sl_m]
-                    targets[primary] = mean_residualize(
-                        obs_z,
-                        mask,
-                        mu_phys,
-                        variables=mean_spec["variables"],
-                        resid_name=mean_spec["resid_name"],
-                        mode=mean_spec["residual_mode"],
-                    )
             # Const-scale guardrail (wiki/forecast.md §2): per-var σ of the z-scored
             # μ-residual at station cells should sit in ~[0.3, 3]; drift means the
             # const scales need re-deriving (derive_residual_scale), never a stats run.
             # Logged under the SAME key as the joint flavor (train/mean/sigma_r/*,
             # unified 2026-07-23) — one dashboard panel serves both μ sources.
-            if mu_spec is not None and mask is not None and is_main(rank) and step % log_every == 0:
-                _x1v = targets[primary]
-                _pvm = mask.shape[1] == _x1v.shape[1]
-                for _i, _vn in enumerate(mu_spec["variables"]):
-                    _mi = (mask[:, _i] if _pvm else mask[:, 0]).bool()
-                    _vals = _x1v[:, _i][_mi]
-                    if _vals.numel() > 1:
-                        extra_log[f"mean/sigma_r/{_vn}"] = float(_vals.float().std())
-            if skin_spec is not None:
-                # Aux skin_t (ECOSTRESS): the station target's skin_t channel has no obs and
-                # carries the residual-0 unsup fill. Overwrite it with the ECOSTRESS residual (in
-                # model z) where the satellite covers, so FM's uts velocity / regression's x1
-                # carry the right value; off-coverage cells keep the fill and are excluded from
-                # the skin loss below.
-                _et = batch.get(skin_spec["key"])
-                _av = batch.get(skin_spec["avail_key"])
-                if skin_spec.get("loss") == "corr":
-                    _et = None  # LST is not the channel's quantity: the station target stays untouched
-                if _et is not None and _av is not None:
-                    _zs, _zo = skin_spec["to_model_z"]
-                    _si = skin_spec["idx"]
-                    _rk = _et.float() * _zs + _zo  # (B, C_skin, T, H, W) in model z-units
-                    _avb = _av.bool().expand(-1, len(_si), -1, -1, -1)
-                    targets[primary][:, _si] = torch.where(_avb, _rk, targets[primary][:, _si])
-            if sims_spec is None or sims_spec.get("phys_only"):
-                if regression:
-                    # Deterministic baseline: the PRIMARY xt carries the upsampled hrrr
-                    # background (regression_inputs — all-zero xt gradient-deadlocks the
-                    # adaLN-zero DiT), t is constant, and x1 is supervised DIRECTLY (uts
-                    # reused to hold the target, so the masked loss below is
-                    # loss(pred, x1)). No matcher / no noise / no sampling.
-                    t = torch.zeros(targets[primary].shape[0], device=device, dtype=targets[primary].dtype)
-                    xts = regression_inputs(cond_streams, targets, prior_spec.get("ref_frame") if prior_spec else None)
-                    uts = targets
-                    x0_primary = None  # regression: preds ARE x1 (phys target=prior compares directly)
-                else:
-                    _fm_endpoints = targets
-                    t, xts, uts = joint_flow(matcher, x0s, targets, t=t_idx)
-                    x0_primary = x0s[primary]  # phys.target=prior builds its velocity target from this
+            if regression:
+                # Deterministic baseline: the PRIMARY xt carries the upsampled hrrr
+                # background (regression_inputs — all-zero xt gradient-deadlocks the
+                # adaLN-zero DiT), t is constant, and x1 is supervised DIRECTLY (uts
+                # reused to hold the target, so the masked loss below is
+                # loss(pred, x1)). No matcher / no noise / no sampling.
+                t = torch.zeros(targets[primary].shape[0], device=device, dtype=targets[primary].dtype)
+                xts = regression_inputs(cond_streams, targets, prior_spec.get("ref_frame") if prior_spec else None)
+                uts = targets
             else:
-                # x_t SOURCE (top-level xt_source): stations (default) / sims / bandsplit.
-                # The station target's OFF-STATION fill is set CANONICALLY upstream by
-                # `residual_unsup_fill` (ResidualTransform mask_key): zero ⇒ x1=0 (HRRR
-                # background) ⇒ input (1-t)x0; raw ⇒ the legacy −HRRR fill. So
-                # r_sta = targets[primary] is already the right endpoint — use it directly.
-                assert mask is not None, "cfg.sims (Option B) needs station targets (a stations_mask)"
-                r_sta = targets[primary].float()
-                r_sim = torch.zeros_like(r_sta)  # wind channels = sims, others residual-0 (unsupervised)
-                # sims_target arrives in the SIMS-residual z-space; convert to the model's
-                # (station-residual) z-units so every consumer of r_sim — phys target=sims,
-                # L_sim, the bandsplit composite, ws — demands physically-correct amplitudes.
-                zs, zo = sims_spec["to_model_z"]
-                r_sim[:, sims_spec["idx"]] = batch[sims_spec["key"]].float() * zs + zo
-                if delta0 is not None:
-                    # STAGE 3 under joint_mean: rebase the (fc-based) sims residual onto the
-                    # SAME detached mean — δ_sim = g·(y_sim − U(μ̄)) — so phys.target=sims
-                    # matches div/curl against a μ̄-consistent (and gain-consistent) target.
-                    r_sim = sims_mu_rebase(r_sim, delta0, sims_spec["idx"], mean_spec, gain=sims_spec["texture_gain"])
-                if sims_spec["xt_source"] == "bandsplit":
-                    # BAND INTERPOLANT: one coherent target per sample. Wind channels keep the
-                    # RAW station residual (so the obs LEVEL is exact — no blur/dilution, no
-                    # kernel fill needed) and ADD the high-passed sims (texture); other channels
-                    # stay all-station. Both loss terms regress toward this u (well-conditioned).
-                    sig = sims_spec["band_sigma"]
-                    wind = sims_spec["sim_chan_mask"].bool()
-                    x1 = torch.where(wind, r_sta + (r_sim - gaussian_lowpass(r_sim, sig)), r_sta)
-                elif sims_spec["xt_source"] == "sims":
-                    # SIMS-ONLY: the dense sims residual IS the target.
-                    x1 = r_sim
-                else:  # stations
-                    x1 = r_sta
-                if regression:
-                    # objective=regression under any xt_source: same direct-supervision recipe
-                    # as above (background input, t=0, uts holds x1); the xt_source losses
-                    # below score pred against x1. phys/ws/recon_l1 are FM-only and guarded off.
-                    t = torch.zeros(r_sta.shape[0], device=device, dtype=r_sta.dtype)
-                    xts = regression_inputs(
-                        cond_streams, {primary: r_sta}, prior_spec.get("ref_frame") if prior_spec else None
-                    )
-                    uts = {primary: x1}
-                    uts_sim = None  # phys target=sims is FM-only; loud error if consumed
-                    x0_primary = None
-                else:
-                    x0 = x0s[primary]  # drawn once above (shared with the joint-mean baseline pass)
-                    x0_primary = x0  # phys.target=prior builds its velocity target from this
-                    _fm_endpoints = {primary: x1}
-                    t, xts, uts = joint_flow(matcher, {primary: x0}, {primary: x1}, t=t_idx)
-                    if sims_spec["xt_source"] == "sims":
-                        uts_sim = uts
-                    else:
-                        _, _, uts_sim = joint_flow(matcher, {primary: x0}, {primary: r_sim}, t=t)  # phys target=sims
+                t, xts, uts = joint_flow(matcher, x0s, targets, t=t_idx)
 
             lr = lr_at(step, warmup, max_steps, peak_lr, start_step=schedule_start_step)
             for pg in optim.param_groups:
                 pg["lr"] = lr * float(pg.get("lr_mult", 1.0))
-            if pixel_finetune is not None:
-                lr = pixel_finetune.set_lr(optim, lr, step)
 
             optim.zero_grad(set_to_none=True)
-            if wn_dropout_p > 0 and "wn" in cond_streams:
-                B = next(iter(targets.values())).shape[0]
-                u = (
-                    _indexed_time(train_idx, key_seed(train_noise_seed, 4), device, torch.float32)
-                    if train_idx is not None
-                    else torch.rand(B, device=device)
-                )
-                drop = (u < wn_dropout_p).float().view(B, 1, 1, 1, 1)
-                cond_streams["wn"] = cond_streams["wn"] * (1.0 - drop)
             ph_out = None
             if ph_spec is not None and ph_spec.get("objective") != "fm":
                 # PHYSICS MEAN (regression): predict_phys_head owns EVERY model forward
@@ -10728,9 +8223,6 @@ def run(cfg: DictConfig) -> None:
                         if train_idx is not None
                         else None
                     ),
-                    pyramid_context=model_pyramid_context(
-                        raw_model, train_idx, train_noise_seed, train_members, device
-                    ),
                 )
                 preds = list(ph_out.get("finals", {primary: ph_out["final_z"]}).values())
             elif amp:
@@ -10738,462 +8230,79 @@ def run(cfg: DictConfig) -> None:
                     preds = forward_noised(model, xts, t, metadata, cond_streams)
             else:
                 preds = forward_noised(model, xts, t, metadata, cond_streams)
-            sims = None  # (Option B folds the sims term into the loss below)
-            if sims_spec is None or sims_spec.get("phys_only"):
-                # Default (and mean_residual phys-only) path: the sims child never
-                # touches the FM target/loss — it feeds the phys matching term only.
-                _loss_fn = reg_loss_fn if regression else masked_mse
-                _w = {k: chan_w.get(k) for k in targets}
-                if ensemble_enabled(cfg):
-                    # FGN predictions carry (K,B,...). The optional joint score
-                    # groups valid stations within each patch-time, never across B.
-                    losses = {
-                        primary: _fgn_station_loss(
-                            cfg,
-                            preds[0].float(),
-                            uts[primary],
-                            masks[primary],
-                            weights=_w.get(primary),
-                            distributed=distributed,
-                            derived_spec=derived_spec,
-                            wind_crps_spec=wind_crps_spec,
-                            ph_out=ph_out,
-                            ph_spec=ph_spec,
-                            background=(
-                                mu_abs
-                                if mu_abs is not None
-                                else (
-                                    mu_z
-                                    if mu_z is not None
-                                    else cond_streams.get(cfg.get("residual_bg_stream", "hrrr"))
-                                )
-                            ),
-                            background_normalized=mu_abs is None,
-                        )
-                    }
-                else:
-                    # Global-count normalization (see _global_count_mean): the station loss no longer
-                    # depends on how valid stations are spread across ranks.
-                    _kind = "l1" if _loss_fn is masked_mae else "l2"
-                    losses = {
-                        k: _global_count_mean(
-                            *masked_loss_sums(p.float(), uts[k], masks[k], weights=_w.get(k), kind=_kind), distributed
-                        )
-                        for k, p in zip(targets, preds)
-                    }
-                if ensemble_enabled(cfg):
-                    for k, p in list(zip(targets, preds))[1:]:
-                        losses[k] = _fgn_station_loss(
-                            cfg, p.float(), uts[k], masks[k], weights=chan_w.get(k), distributed=distributed
-                        )
-                # torch.stack(...).sum() (not builtin sum()) so the type is unambiguously
-                # a Tensor — sum()'s int start makes it `int | Tensor` to mypy.
-                loss = torch.stack([loss_mult.get(k, 1.0) * v for k, v in losses.items()]).sum()
-                if ph_out is not None:
-                    assert ph_spec is not None  # ph_out is only built when the head is on
-                    # `losses[primary]` IS the head's final station loss (the default and,
-                    # unless the base/struct weights are turned on, the only term).
-                    loss, ph_parts = phys_head_losses(
-                        ph_out,
-                        loss,
+            _loss_fn = reg_loss_fn if regression else masked_mse
+            _w = {k: chan_w.get(k) for k in targets}
+            if ensemble_enabled(cfg):
+                # FGN predictions carry (K,B,...). The optional joint score
+                # groups valid stations within each patch-time, never across B.
+                losses = {
+                    primary: _fgn_station_loss(
+                        cfg,
+                        preds[0].float(),
                         uts[primary],
                         masks[primary],
-                        ph_spec,
-                        reg_loss_fn,
-                        chan_w.get(primary),
-                        # per-var telemetry only where it is logged: rank 0, on the
-                        # log_every steps (post-increment `step`, like train/struct/*)
-                        var_diag=is_main(rank) and (step + 1) % log_every == 0,
+                        weights=_w.get(primary),
+                        distributed=distributed,
+                        derived_spec=derived_spec,
+                        wind_crps_spec=wind_crps_spec,
+                        ph_out=ph_out,
+                        ph_spec=ph_spec,
+                        background=(
+                            cond_streams.get(cfg.get("residual_bg_stream", "hrrr"))
+                        ),
+                        background_normalized=True,
                     )
-                elif pm_fm is not None:
-                    # FM PHYSICS_MEAN: mean-referenced VELOCITY-form struct term
-                    # (e = v̂ + x0 − (g−1)·mean_z — see phys_head_fm_losses for why the
-                    # velocity error beats the endpoint reconstruction), gated by the
-                    # legacy phys.{t_max,t_power,warmup_steps} machinery — plus the
-                    # always-on corr_mag/wind_mag/solver telemetry.
-                    _fm_term, _fm_log = phys_head_fm_losses(
-                        ph_spec, pm_fm, preds[0], x0s[primary], xts[primary], t, step
-                    )
-                    if _fm_term is not None:
-                        loss = loss + _fm_term
-                    extra_log.update(_fm_log)
+                }
             else:
-                # OPTION B per-term normalized velocity loss: station + sim, each normalized
-                # by its OWN valid-cell count so dense sim cells don't swamp the sparse station
-                # signal, then weighted.
-                assert mask is not None
-                # Option B folds its terms into `loss` directly; `losses` carries the
-                # primary velocity term so train/loss/<stream> logs in EVERY mode
-                # (stations/bandsplit -> the station term, sims -> the dense term).
-                losses = {}
-                # Random observation operator on the SIM term: keep ~ Bernoulli(1 - p_mask) per
-                # pixel (fresh each step). p_mask=1 (default) => no mask, full dense field.
-                sim_keep = (
-                    random_observation_mask(preds[0], sims_spec["p_mask"])
-                    if random_mask_active(sims_spec["p_mask"])
-                    else None
+                # Global-count normalization (see _global_count_mean): the station loss no longer
+                # depends on how valid stations are spread across ranks.
+                _kind = "l1" if _loss_fn is masked_mae else "l2"
+                losses = {
+                    k: _global_count_mean(
+                        *masked_loss_sums(p.float(), uts[k], masks[k], weights=_w.get(k), kind=_kind), distributed
+                    )
+                    for k, p in zip(targets, preds)
+                }
+            if ensemble_enabled(cfg):
+                for k, p in list(zip(targets, preds))[1:]:
+                    losses[k] = _fgn_station_loss(
+                        cfg, p.float(), uts[k], masks[k], weights=chan_w.get(k), distributed=distributed
+                    )
+            # torch.stack(...).sum() (not builtin sum()) so the type is unambiguously
+            # a Tensor — sum()'s int start makes it `int | Tensor` to mypy.
+            loss = torch.stack([loss_mult.get(k, 1.0) * v for k, v in losses.items()]).sum()
+            if ph_out is not None:
+                assert ph_spec is not None  # ph_out is only built when the head is on
+                # `losses[primary]` IS the head's final station loss (the default and,
+                # unless the base/struct weights are turned on, the only term).
+                loss, ph_parts = phys_head_losses(
+                    ph_out,
+                    loss,
+                    uts[primary],
+                    masks[primary],
+                    ph_spec,
+                    reg_loss_fn,
+                    chan_w.get(primary),
+                    # per-var telemetry only where it is logged: rank 0, on the
+                    # log_every steps (post-increment `step`, like train/struct/*)
+                    var_diag=is_main(rank) and (step + 1) % log_every == 0,
                 )
-                # WindNinja coverage: absent cells ship NaN→0 (a zero-residual fill that
-                # would teach "no texture here"). Fold the finite mask into sim_keep so
-                # EVERY dense-sims consumer — L_sim, the bandsplit term, and the phys
-                # div/curl matching mask — ignores uncovered cells.
-                cov = batch.get(f"{sims_spec['key']}_mask")
-                if cov is not None:
-                    covm = cov.all(1, keepdim=True).to(preds[0].dtype)  # (B,1,T,H,W)
-                    sim_keep = covm if sim_keep is None else sim_keep * covm
-                if sims_spec["xt_source"] == "bandsplit":
-                    # One prediction, two bands — stations supervise the LOW band (local
-                    # mean ≈ obs, masked) and sims the HIGH band (texture, dense).
-                    L_sta, L_sim = band_split_loss(
-                        preds[0].float(),
-                        uts[primary],
-                        mask,
-                        sims_spec["sim_chan_mask"],
-                        sims_spec["band_sigma"],
-                        chan_w.get(primary),
-                        sim_keep=sim_keep,
-                    )
-                    loss = sims_spec["lambda_station"] * L_sta + sims_spec["lambda_sims"] * L_sim
-                    losses = {primary: L_sta}
-                    extra_log = {
-                        "sims/loss_sta": float(L_sta.detach()),
-                        "sims/loss_sims": float(L_sim.detach()),
-                        "sims/band_sigma": sims_spec["band_sigma"],
-                    }
-                elif sims_spec["xt_source"] == "sims":
-                    # SIMS-ONLY: dense FM loss on the sim channels; no station term.
-                    L_sim = sims_fm_loss(
-                        preds[0].float(),
-                        uts[primary],
-                        sims_spec["sim_chan_mask"],
-                        chan_w.get(primary),
-                        sim_keep=sim_keep,
-                    )
-                    loss = sims_spec["lambda_sims"] * L_sim
-                    losses = {primary: L_sim}
-                    extra_log = {"sims/loss_sims": float(L_sim.detach())}
-                else:
-                    # STATIONS: sparse masked FM loss; no direct sims term (sims enter only
-                    # through phys.target=sims / ws — the campaign-winning recipe).
-                    L_sta = station_fm_loss(
-                        preds[0].float(),
-                        uts[primary],
-                        mask,
-                        chan_w.get(primary),
-                        t=t,
-                        huber_delta=phys_station_huber_delta,
-                    )
-                    loss = sims_spec["lambda_station"] * L_sta
-                    losses = {primary: L_sta}
-                    extra_log = {"sims/loss_sta": float(L_sta.detach())}
-            if skin_spec is not None:
-                # Aux skin_t loss: masked MSE of the prediction vs uts on the skin_t channel (FM:
-                # velocity; regression: x1) over the satellite-covered cells only, normalized by
-                # the covered-cell count so sparse coverage never scales the term (0 cells ->
-                # no-op). This is skin_t's only supervision (all-False station mask).
-                _av = batch.get(skin_spec["avail_key"])
-                if _av is not None and skin_spec.get("loss") == "corr":
-                    # Correlation mode: the observation (ECOSTRESS LST, physical K) is a different
-                    # quantity from the channel (t2m), so supervise the pattern only — per-tile
-                    # Pearson r between the delivered field (preds[0]) and LST over covered cells.
-                    # Offset and amplitude drop out; tiles below min_cells are skipped.
-                    from vernier.skin_loss import masked_tile_corr_loss
-
-                    _si = skin_spec["idx"]
-                    _p = preds[0].float()
-                    _lst_obs = torch.as_tensor(batch[skin_spec["key"]]).float()  # (B, 1, T, H, W) physical
-                    _avm = _av.bool()
-                    if _p.dim() == 6:  # FGN ensemble preds (K, B, C, T, H, W) -> fold K into the tile axis
-                        _K = _p.shape[0]
-                        _pe = _p[:, :, _si].flatten(0, 1)
-                        _lst_obs = _lst_obs.unsqueeze(0).expand(_K, *_lst_obs.shape).flatten(0, 1)
-                        _avm = _avm.unsqueeze(0).expand(_K, *_avm.shape).flatten(0, 1)
-                    else:
-                        _pe = _p[:, _si]
-                    L_skin, _r, _nv = masked_tile_corr_loss(_pe, _lst_obs, _avm, min_cells=skin_spec["min_cells"])
-                    loss = loss + skin_spec["lambda_skin"] * L_skin
-                    extra_log["skin/loss"] = float(L_skin.detach())
-                    extra_log["skin/corr"] = float(_r) if _nv else float("nan")
-                    extra_log["skin/n_tiles"] = float(_nv)
-                    extra_log["skin/avail_frac"] = float(_av.float().mean())
-                elif _av is not None:
-                    _si = skin_spec["idx"]
-                    _p = preds[0].float()
-                    _sk_tgt = uts[primary][:, _si].float()
-                    _avm = _av.to(_p.dtype)  # (B, 1, T, H, W)
-                    if _p.dim() == 6:  # FGN ensemble preds (K, B, C, T, H, W)
-                        _pe = _p[:, :, _si]
-                        _sk_tgt = _sk_tgt.unsqueeze(0)
-                        _avm = _avm.unsqueeze(0)
-                    else:
-                        _pe = _p[:, _si]
-                    _e2 = (_pe - _sk_tgt) ** 2
-                    _denom = _avm.expand_as(_e2).sum().clamp(min=1.0)
-                    L_skin = (_e2 * _avm).sum() / _denom
-                    loss = loss + skin_spec["lambda_skin"] * L_skin
-                    extra_log["skin/loss"] = float(L_skin.detach())
-                    extra_log["skin/avail_frac"] = float(_av.float().mean())
-            if lst_spec is not None:
-                # ECOSTRESS LST bottleneck head: dense supervision of the t2m/td decoders
-                # through the head (vernier/lst_head.py). preds[0] is the delivered field (mean +
-                # correction) under the phys head; FGN members fold into the batch axis.
-                _p = preds[0].float()
-                if _p.dim() == 6:
-                    _p = _p.flatten(0, 1)
-                    _K = preds[0].shape[0]
-                    _cs = {"hrrr_cond": cond_streams["hrrr_cond"].repeat(_K, 1, 1, 1, 1)}
-                    _md = {
-                        k: (metadata[k] if k in metadata else batch[k]).repeat(_K)
-                        for k in ("lat", "lon", "doy", "hour")
-                        if (k in metadata or k in batch)
-                    }
-                    _bt = {
-                        lst_spec["key"]: batch[lst_spec["key"]].repeat(_K, 1, 1, 1, 1),
-                        lst_spec["avail_key"]: batch[lst_spec["avail_key"]].repeat(_K, 1, 1, 1, 1),
-                    }
-                else:
-                    _cs, _md, _bt = cond_streams, metadata, batch
-                L_lst, _lst_log = lst_head_loss(lst_spec, raw_model.lst_head, _p, _cs, _md, _bt)
-                loss = loss + lst_spec["weight"] * L_lst
-                extra_log.update(_lst_log)
+            elif pm_fm is not None:
+                # FM PHYSICS_MEAN: mean-referenced VELOCITY-form struct term
+                # (e = v̂ + x0 − (g−1)·mean_z — see phys_head_fm_losses for why the
+                # velocity error beats the endpoint reconstruction), gated by the
+                # legacy phys.{t_max,t_power,warmup_steps} machinery — plus the
+                # always-on corr_mag/wind_mag/solver telemetry.
+                _fm_term, _fm_log = phys_head_fm_losses(
+                    ph_spec, pm_fm, preds[0], x0s[primary], xts[primary], t, step
+                )
+                if _fm_term is not None:
+                    loss = loss + _fm_term
+                extra_log.update(_fm_log)
             if ph_out is not None:
                 # AFTER the sims/bandsplit branches above, which REBIND extra_log rather
                 # than update it — writing these keys earlier would silently drop them.
                 extra_log.update(phys_head_log(ph_out, ph_parts, ph_spec))
-            if mean_spec is not None:
-                # Mean-head losses (the clean output trails the noise outputs).
-                from vernier.data.transforms import mean_correct, mean_residualize
-
-                delta_hat = preds[mean_spec["n_noise"]].float()
-                an_t = batch.get(f"{mean_spec['an_key']}_target")
-                if mean_spec["target"] == "analysis" and an_t is not None:
-                    dh = delta_hat
-                    if dh.shape[-2:] != an_t.shape[-2:]:
-                        # mean_grid=fine: pool the fine Δ̂ down to the coarse analysis
-                        # target (conservative areal mean — the H of the dense loss).
-                        b_, c_, t_, h_, w_ = dh.shape
-                        dh = F.adaptive_avg_pool2d(dh.reshape(b_, c_ * t_, h_, w_), an_t.shape[-2:]).reshape(
-                            b_, c_, t_, *an_t.shape[-2:]
-                        )
-                    l_an = masked_mse(dh, an_t.float(), batch.get(f"{mean_spec['an_key']}_target_mask"))
-                    loss = loss + mean_spec["lambda_an"] * l_an
-                    extra_log["mean/loss_an"] = float(l_an.detach())
-                if mean_spec["lambda_stn_mean"] > 0 and mask is not None and obs_z is not None:
-                    # Station pull on μ: the NON-detached residual at station cells —
-                    # the SOLE mean-head loss under target=stations (exclusive with L_an).
-                    mu_phys_live, _ = mean_correct(
-                        delta_hat,
-                        cond_streams[mean_spec["bg_stream"]].float(),
-                        variables=mean_spec["mean_variables"],
-                        an_resid_name=mean_spec["an_resid_name"],
-                        hrrr_name=mean_spec["bg_stats_name"],
-                    )
-                    if (sl_l := mean_spec["fm_slice"]) is not None:
-                        mu_phys_live = mu_phys_live[:, sl_l]
-                    r_live = mean_residualize(
-                        obs_z,
-                        mask,
-                        mu_phys_live,
-                        variables=mean_spec["variables"],
-                        resid_name=mean_spec["resid_name"],
-                        mode=mean_spec["residual_mode"],
-                    )
-                    l_stn_mu = masked_mse(r_live, torch.zeros_like(r_live), mask)
-                    loss = loss + mean_spec["lambda_stn_mean"] * l_stn_mu
-                    extra_log["mean/loss_stn_mu"] = float(l_stn_mu.detach())
-                if delta0 is not None:
-                    extra_log["mean/delta_abs"] = float(delta0.abs().mean())
-                if mask is not None and step % log_every == 0:
-                    # σ(r̃) guardrail [0.3, 3] — monitoring replaces stats tables
-                    # for the moving-μ residual (wiki/forecast.md §2).
-                    with torch.no_grad():
-                        r_t = targets[primary]
-                        for ci, vname in enumerate(mean_spec["variables"][: r_t.shape[1]]):
-                            mch = mask[:, min(ci, mask.shape[1] - 1)].bool()
-                            vals = r_t[:, ci][mch]
-                            if vals.numel() > 1:
-                                s_r = float(vals.std())
-                                extra_log[f"mean/sigma_r/{vname}"] = s_r
-                                if not (0.3 <= s_r <= 3.0):
-                                    tqdm.write(
-                                        f"[joint_mean] σ(r̃)[{vname}]={s_r:.2f} outside [0.3,3] — "
-                                        "check const scales / baseline health"
-                                    )
-            phys = None
-            if phys_any and (not regression or phys_target in ("prior", "zero")):
-                # Per-sample gate: hard high-t cutoff × t^p weighting (p=0 → uniform; p=1/2
-                # down-weights LOW t, where the velocity/x1_hat estimates are noise-dominated).
-                # Gate-weighted MEAN below, so the term's scale stays comparable across p.
-                # REGRESSION (target=prior only): preds ARE x1 — none of the t machinery
-                # applies (and t≡0 would zero a t^p gate), so keep is uniform.
-                if regression:
-                    keep = torch.ones_like(t.float())
-                else:
-                    keep = (t <= phys_t_max).float()
-                    if phys_t_power:
-                        keep = keep * t.float().pow(phys_t_power)
-                phys_bands_log: dict[str, torch.Tensor] = {}  # per-band (B,) terms (band_weights mode)
-                scalar_bands_log: dict[str, torch.Tensor] = {}
-                per_phys = per_phys_s = None
-                if phys_target == "sims" and sims_spec is not None and sims_spec.get("phys_only"):
-                    # mean_residual STAGE 3 (wiki/corrdiff_fc.md): div/curl MATCHING vs
-                    # the WindNinja child in r̃-UNITS — the physical sims are residualized
-                    # against the in-step μ and ÷ the shared isotropic const wind scale s,
-                    # so phys.weight AND texture_gain calibrate 1:1 with the analysis
-                    # campaign's z-space matching (physical-space matching is the same
-                    # term × s²: μ + s·x̂₁ − sims = s·(x̂₁ − (sims−μ)/s), div/curl linear).
-                    # Full-grid mask × per-sample AVAILABILITY (the store covers CA+OR
-                    # tiles only; unavailable samples contribute exactly 0 through the
-                    # keep gate — branch-free, finite grads on an all-unavailable batch).
-                    # μ is detached by construction (no_grad forward).
-                    assert mu_abs is not None and mu_spec is not None, "phys_only sims matching needs the frozen μ"
-                    x1_hat = xts[primary] + (1.0 - t).view(-1, 1, 1, 1, 1) * preds[0].float()
-                    sims_phys = batch[sims_spec["key"]].float()
-                    avail = batch.get(sims_spec["avail_key"])
-                    av = avail.float() if avail is not None else torch.ones_like(sims_phys[:, :1])
-                    r_sim = sims_spec["texture_gain"] * (sims_phys - mu_abs[:, sims_spec["idx"]]) / sims_spec["s_uv"]
-                    e = x1_hat[:, sims_spec["idx"]] - r_sim  # channel_vars == [u10, v10]
-                    per_phys = phys_op(e, mask=av[:, 0], bands_out=phys_bands_log)
-                    avail_b = (av.mean(dim=(1, 2, 3, 4)) >= sims_spec["avail_min_frac"]).float()
-                    keep = keep * avail_b
-                    extra_log["sims_avail_frac"] = float(avail_b.mean())
-                elif phys_target == "prior":
-                    # PHYSICS-PRIOR matching (Sobolev): div/curl of the error against the
-                    # computed prior — the WindNinja-free analogue of target=sims (same
-                    # linear-operator argument: penalizing the error's banded derivatives IS
-                    # matching the prediction's div/curl to the prior's). The prior is
-                    # computed per batch from the model's OWN conditioning (hrrr + terrain)
-                    # plus the roughness extra key, so crops/flips are consistent for free;
-                    # the FM MSE stays station-supervised — the prior only shapes kinematics.
-                    r_prior = compute_prior_residual(prior_spec, batch, cond_streams)
-                    if regression:
-                        e_full = preds[0].float() - r_prior
-                    else:
-                        assert x0_primary is not None
-                        e_full = preds[0].float() - (r_prior - x0_primary)
-                    if phys_weight > 0:
-                        per_phys = phys_op(e_full[:, list(phys_uv)], mask=None, bands_out=phys_bands_log)
-                    if phys_scalar_weight > 0:
-                        if phys_scalar_target == "zero":
-                            # HYBRID: wind channels get prior MATCHING above while the (as-mean-
-                            # shifted) thermo channels get zero-target |grad|^2 DAMPING — their
-                            # physics texture lives in the baseline, not the loss reference.
-                            # REGRESSION: preds[0] IS x1 (no xt/t reconstruction — mirrors the
-                            # e_full branch above using preds directly).
-                            if regression:
-                                x1_hat_s = preds[0].float()
-                            else:
-                                x1_hat_s = xts[primary] + (1.0 - t).view(-1, 1, 1, 1, 1) * preds[0].float()
-                            per_phys_s = phys_scalar_op(
-                                x1_hat_s[:, phys_scalar_idx], mask=None, bands_out=scalar_bands_log
-                            )
-                        else:
-                            # Scalar analogue on t2m/td: banded |grad|^2 of the error — matching
-                            # the prediction's banded GRADIENTS to the thermo prior's (a scalar's
-                            # first-derivative content is its gradient; GradBandLoss). Gradient
-                            # blindness to constants keeps levels 100% station-anchored, exactly
-                            # the curl/div division of labor for wind.
-                            per_phys_s = phys_scalar_op(
-                                e_full[:, phys_scalar_idx], mask=None, bands_out=scalar_bands_log
-                            )
-                elif phys_target == "sims":
-                    # Sims-matching (Sobolev) term: div/curl of the error against the SIMS velocity
-                    # target u_sim = x1_sim − x0 on the wind channels, for EVERY sample — including
-                    # (especially) station-path ones. div/curl are linear, so this IS matching the
-                    # prediction's div/curl to the WindNinja field's. This is the texture-transfer
-                    # mechanism: the FM MSE stays station-supervised (pins the level at the gauges);
-                    # sims never enter it — they only shape the kinematic structure here. Under
-                    # xt_source=stations the model is entirely station-supervised + this term. t_max/t^p
-                    # gate the noise-dominated t range (x0 unrecoverable as t → 1 → the −x0 part of
-                    # u_sim is irreducible derivative noise). The random observation-operator mask
-                    # (sims.p_mask), when active, marks the valid cells (erosion inside).
-                    assert uts_sim is not None  # FM-only path (regression guarded out above)
-                    e = (preds[0].float() - uts_sim[primary])[:, list(phys_uv)]
-                    phys_mask = sim_keep[:, 0] if sim_keep is not None else None
-                    per_phys = phys_op(e, mask=phys_mask, bands_out=phys_bands_log)
-                else:
-                    # Zero-target prior: damp the div/curl energy of the predicted wind residual
-                    # (a texture leash on u10/v10: no div/curl beyond the HRRR background).
-                    # Regression: preds[0] is x1. FM: fp32 reconstruction
-                    # x1_hat = xt + (1-t)·v̂ on the PRIMARY stream. (NB under xt_source=sims the
-                    # reconstruction is the sims field — a zero prior fights its texture; target=sims
-                    # is the meaningful pairing.)
-                    if regression:
-                        x1_hat = preds[0].float()
-                    else:
-                        x1_hat = xts[primary] + (1.0 - t).view(-1, 1, 1, 1, 1) * preds[0].float()
-                    if phys_weight > 0:
-                        per_phys = phys_op(x1_hat[:, list(phys_uv)], mask=None, bands_out=phys_bands_log)
-                    if phys_scalar_weight > 0:
-                        # prior-as-mean damping: the physics texture lives in the baseline,
-                        # so "no scalar structure unless stations pay" IS the right prior.
-                        per_phys_s = phys_scalar_op(x1_hat[:, phys_scalar_idx], mask=None, bands_out=scalar_bands_log)
-                denom = keep.sum().clamp(min=1e-8)  # gate-weighted mean (fractional t^p weights)
-                ramp = min(1.0, (step + 1) / phys_warmup)
-                if per_phys is not None:
-                    phys = (per_phys * keep).sum() / denom
-                    loss = loss + phys_weight * ramp * phys
-                    # Per-band monitors -> train/phys/* (raw, unweighted, same t gating as phys).
-                    extra_log.update(
-                        {f"phys/{k}": float((v.detach() * keep).sum() / denom) for k, v in phys_bands_log.items()}
-                    )
-                if per_phys_s is not None:
-                    phys_s = (per_phys_s * keep).sum() / denom
-                    loss = loss + phys_scalar_weight * ramp * phys_s
-                    # -> train/phys_scalar_loss + per-band train/phys_s/* monitors.
-                    extra_log["phys_scalar_loss"] = float(phys_s.detach())
-                    extra_log.update(
-                        {f"phys_s/{k}": float((v.detach() * keep).sum() / denom) for k, v in scalar_bands_log.items()}
-                    )
-            div = None
-            if div_weight > 0:
-                if regression:
-                    div_field = preds[0].float()
-                else:
-                    div_field = xts[primary] + (1.0 - t).view(-1, 1, 1, 1, 1) * preds[0].float()
-                if div_wn_ref:
-                    wn_raw = cond_streams.get("wn")
-                    if wn_raw is None:
-                        wn_raw = batch.get("wn")
-                        if wn_raw is not None:
-                            wn_raw = wn_raw.float()
-                    wn_ref_field = wn_raw
-                else:
-                    wn_ref_field = None
-                div = divergence_loss(
-                    div_field, div_uv, div_pool, reference=wn_ref_field, ref_uv_idx=div_wn_uv if div_wn_ref else None
-                )
-                loss = loss + div_weight * min(1.0, (step + 1) / div_warmup) * div
-            recon_l1 = None
-            if recon_l1_weight > 0 and not regression:
-                x1_hat_r = xts[primary] + (1.0 - t).view(-1, 1, 1, 1, 1) * preds[0].float()
-                ae = (x1_hat_r - targets[primary].float()).abs()
-                if mask is not None:
-                    ae = ae * mask.float()
-                per_sample = ae.flatten(1).sum(1) / (
-                    mask.float().flatten(1).sum(1).clamp(min=1.0) if mask is not None else ae[0].numel()
-                )
-                gate = t.float()
-                recon_l1 = (per_sample * gate).sum() / gate.sum().clamp_min(1e-8)
-                loss = loss + recon_l1_weight * min(1.0, (step + 1) / recon_l1_warmup) * recon_l1
-            normals = None
-            if normals_spec is not None and normals_spec["stream"] in targets and not regression:
-                # Derived-normals consistency on the reconstruction x1_hat: decode
-                # both sides with the same operator (see normals_spec setup).
-                # Per-sample t^p gate: at low t the reconstruction is noise-
-                # dominated and its decoded slopes are saturated noise, so each
-                # sample is weighted by t^p (gate-weighted MEAN, so the term's
-                # scale stays comparable to ungated). Linear warmup like phys.
-                st_n = normals_spec["stream"]
-                p_n = preds[list(targets).index(st_n)].float()
-                x1_hat_n = xts[st_n] + (1.0 - t).view(-1, 1, 1, 1, 1) * p_n
-                dec = normals_spec["decode"]
-                se = (dec(x1_hat_n) - dec(targets[st_n].float())) ** 2
-                se = se * normals_spec["weights"].view(1, -1, 1, 1, 1)
-                per = se.flatten(1).sum(1) / se[0].numel()  # weighted numerator / raw count, per sample
-                gate = t.float().pow(normals_spec["t_power"])
-                normals = (per * gate).sum() / gate.sum().clamp_min(1e-8)
-                loss = loss + min(1.0, (step + 1) / normals_spec["warmup"]) * normals
             if derived_spec is not None and not derived_spec.joint:
                 # Derived channels are loss-only. FGN already has K physical
                 # winds; FM supplies one endpoint, never a fake ensemble over B.
@@ -11210,17 +8319,13 @@ def run(cfg: DictConfig) -> None:
                         derived_spec.source_variables,
                         batch,
                         cond_streams,
-                        mu_abs=mu_abs,
-                        mu_z=mu_z,
                         ph_out=ph_out,
                     )
                 else:  # every other recipe: the historical baseline, unchanged
                     derived_bg = (
-                        mu_abs
-                        if mu_abs is not None
-                        else (mu_z if mu_z is not None else cond_streams.get(cfg.get("residual_bg_stream", "hrrr")))
+                        cond_streams.get(cfg.get("residual_bg_stream", "hrrr"))
                     )
-                    derived_bg_normalized = mu_abs is None
+                    derived_bg_normalized = True
                 derived = derived_prediction_loss(
                     cfg,
                     derived_spec,
@@ -11239,72 +8344,8 @@ def run(cfg: DictConfig) -> None:
                 extra_log["derived_loss"] = (
                     _global_loss_value(derived, distributed) if exact_bg else float(derived.detach())
                 )
-            ws = None
-            if ws_spec is not None and not regression:
-                # Derived wind-SPEED coherence on the reconstruction x1_hat (see
-                # derived_ws_loss): |(u,v)| of the de-residualized absolute wind,
-                # pred vs target, per-path stats/mask under Option B. t^p gate +
-                # linear warmup like normals.
-                uv = list(ws_spec["uv"])
-                x1_hat_ws = xts[primary] + (1.0 - t).view(-1, 1, 1, 1, 1) * preds[0].float()
-                if sims_spec is not None and sims_spec["xt_source"] == "sims":
-                    # dense sims target: score the speed against the sims field everywhere
-                    # (sims_uv_ok asserted at setup)
-                    tgt_uv, m_uv = r_sim[:, uv].float(), None
-                else:
-                    tgt_uv = targets[primary].float()[:, uv]
-                    m_uv = None
-                    if mask is not None:  # per-var mask -> BOTH components observed; 1-channel -> shared
-                        m_uv = mask if mask.shape[1] == 1 else (mask[:, uv[0] : uv[0] + 1] & mask[:, uv[1] : uv[1] + 1])
-                # Under mean_residual the de-residualization background is the
-                # mean-corrected μ̃ (hrrr z-space), not the raw conditioner.
-                ws_bg = mu_z if mu_z is not None else cond_streams[ws_spec["bg_stream"]].float()
-                ws = derived_ws_loss(
-                    x1_hat_ws[:, uv],
-                    tgt_uv,
-                    ws_bg[:, uv],
-                    m_uv,
-                    t,
-                    ws_spec,
-                )
-                loss = loss + ws_spec["weight"] * min(1.0, (step + 1) / ws_spec["warmup"]) * ws
             loss.backward()
-            if not regression and bool(cfg.trainer.get("fm_diagnostics", False)):
-                _diag_every = max(1, int(cfg.trainer.get("fm_diagnostics_every", 1)))
-                if (step + 1) % _diag_every == 0:
-                    from vernier.fm_diagnostics import collect_fm_diagnostics, finish_fm_diagnostics
-
-                    # Observe the tensors used by this forward after backward has
-                    # freed activations. Detached sums/counts are pooled over ALL
-                    # ranks; reporting never changes the objective or gradients.
-                    _fm_diag = collect_fm_diagnostics(
-                        _fm_endpoints,
-                        uts,
-                        dict(zip(_fm_endpoints, preds[: len(_fm_endpoints)], strict=True)),
-                        masks,
-                        cond_streams,
-                        stream_vars,
-                    )
-                    extra_log.update(finish_fm_diagnostics(_fm_diag, distributed=distributed, report=is_main(rank)))
-            if pixel_finetune is not None:
-                pixel_finetune.before_clip(step)
             optim_log: dict[str, float] = {}  # Optimizer and optional training-health metrics.
-            operational_due = operational is not None and (
-                (step + 1) % operational.every == 0 or step == start_step or step + 1 == cfg.trainer.max_steps
-            )
-            if operational_due:
-                from vernier.operational_metrics import sector_norms
-
-                assert operational is not None
-                optim_log.update(sector_norms(operational.groups))
-            if mean_spec is not None and is_main(rank):
-                # Per-head grad norms (post-backward, pre-clip), logged EVERY step —
-                # the FM-vs-mean balance monitor. Head params are tiny, cost ~nil.
-                for label, oi in (("fm_head", 0), ("mean_head", mean_spec["n_noise"])):
-                    ps = list(raw_model.unpatchify_modules[oi].parameters())
-                    ps += list(raw_model.final_modulations[oi].parameters())
-                    sq = sum(float(p.grad.pow(2).sum()) for p in ps if p.grad is not None)
-                    optim_log[f"optim/grad_norm/{label}"] = sq**0.5
             # Total (pre-clip) grad norm — clip_grad_norm_ computes it either way, and with
             # max_norm=inf it clips nothing, so one call serves both the clip and the monitor.
             # DDP has already all-reduced the grads at this point, so the norm is global.
@@ -11364,28 +8405,12 @@ def run(cfg: DictConfig) -> None:
                     grad_norm_ema = (
                         grad_total_norm if grad_norm_ema is None else 0.98 * grad_norm_ema + 0.02 * grad_total_norm
                     )
-            if operational is not None:
-                operational.observe_update(grad_total_norm, _max_gn, _skip)
-                if operational_due:
-                    optim_log.update(operational.flush())
             if _skip:
                 optim.zero_grad(set_to_none=True)
             else:
                 optim.step()
             ema.update(raw_model)
             _bn_sync(_skip)
-            if step < _repro_n:
-                _rt = {f"in/{k}": v for k, v in cond_streams.items()}
-                _rt.update({f"tgt/{k}": v for k, v in uts.items()})
-                _rt.update({f"mask/{k}": v for k, v in masks.items()})
-                _nt = uts[primary].ndim
-                _rt.update({f"out/{i}": (p, 1 if p.ndim == _nt + 1 else 0) for i, p in enumerate(preds)})
-                _rec = _repro_record(step, train_idx, _rt, loss, grad_total_norm, raw_model, distributed)
-                if _rec is not None:
-                    with open(out_dir / "repro_dump.jsonl", "a") as _fh:
-                        _fh.write(json.dumps(_rec) + "\n")
-            if baseline_net is not None and step % mean_spec["refresh_every"] == 0:
-                baseline_net.load_state_dict(ema.shadow, strict=False)
 
             step += 1
             # DDP requires equal per-rank batches for gradient sync, so the global count
@@ -11442,15 +8467,6 @@ def run(cfg: DictConfig) -> None:
             _log_terms: dict[str, Any] = {"loss": loss}
             if not (regression and len(losses) == 1):
                 _log_terms.update({f"stream/{k}": v for k, v in losses.items()})
-            _log_terms.update(
-                {
-                    "stream/normals": normals,  # weighted consistency term
-                    "phys": phys,  # raw (unweighted) phys term
-                    "ws": ws,  # raw (unweighted) derived-ws term, (m/s)²
-                    "div": div,
-                    "recon_l1": recon_l1,
-                }
-            )
             # Fixed key order on every rank; a term absent on a rank (None) contributes 0 with count 0, so the
             # collective never depends on which optional terms each rank produced.
             _log_keys = list(_log_terms)
@@ -11466,10 +8482,6 @@ def run(cfg: DictConfig) -> None:
                 _logv = {k: s / c for k, s, c in zip(_log_keys, _lv_sum, _lv_cnt, strict=True) if c > 0}
                 lv = _logv["loss"]
                 per_stream = {k.removeprefix("stream/"): v for k, v in _logv.items() if k.startswith("stream/")}
-                pv = _logv.get("phys")
-                wsv = _logv.get("ws")
-                dv = _logv.get("div")
-                rl1v = _logv.get("recon_l1")
                 mem = torch.cuda.max_memory_allocated(device) / 1e6 if device.type == "cuda" else 0.0
                 # Per-sample station count: number of distinct grid cells that
                 # received any observation (NearestGridCellOperator -> one
@@ -11530,14 +8542,6 @@ def run(cfg: DictConfig) -> None:
                     # panel: comparing runs at different batch sizes on `step` compares
                     # different amounts of data, on `samples` it compares like with like.
                     payload["samples"] = samples_seen
-                    if pv is not None:
-                        payload["train/phys_loss"] = pv
-                    if wsv is not None:
-                        payload["train/ws_loss"] = wsv
-                    if dv is not None:
-                        payload["train/div_loss"] = dv
-                    if rl1v is not None:
-                        payload["train/recon_l1_loss"] = rl1v
                     if n_mean is not None and n_std is not None:
                         payload["train/n_stations_mean"] = n_mean
                         payload["train/n_stations_std"] = n_std
@@ -11595,14 +8599,6 @@ def run(cfg: DictConfig) -> None:
                                 for st in ("amp_ratio", "corr"):
                                     if (val := _sp.get(f"val/struct/{vn}/{st}")) is not None:
                                         payload[f"train/struct/{vn}/{st}"] = float(val)
-                    if geo_logger is not None and step % _cov_log_every == 0:
-                        _cov = geo_logger.render(step)
-                        if _cov is not None:
-                            import matplotlib.pyplot as _plt
-                            import wandb as _wb
-
-                            payload["train/coverage"] = _wb.Image(_cov)
-                            _plt.close(_cov)
                     wandb_run.log(payload, step=step)
                 if stats_fp is not None:
                     rec: dict[str, float | int] = {
@@ -11615,20 +8611,11 @@ def run(cfg: DictConfig) -> None:
                     rec.update({f"loss_{k}": v for k, v in per_stream.items()})
                     rec.update({k.replace("/", "_"): v for k, v in extra_log.items()})
                     rec.update({k.replace("/", "_"): v for k, v in optim_log.items()})
-                    if pv is not None:
-                        rec["phys_loss"] = pv
-                    if wsv is not None:
-                        rec["ws_loss"] = wsv
-                    if dv is not None:
-                        rec["div_loss"] = dv
-                    if rl1v is not None:
-                        rec["recon_l1_loss"] = rl1v
                     if n_mean is not None and n_std is not None:
                         rec["n_stations_mean"] = n_mean
                         rec["n_stations_std"] = n_std
                     stats_fp.write(json.dumps(rec) + "\n")
                     stats_fp.flush()
-                _update_beaker_metadata(step, max_steps, wandb_url=wandb_run.url if wandb_run else None)
                 if save_perm:
                     save_ckpt(
                         out_dir / f"ckpt_{step:07d}.pt",
@@ -11693,8 +8680,6 @@ def run(cfg: DictConfig) -> None:
                             loss_mult=loss_mult,
                             chan_w=chan_w,
                             regression=regression,
-                            mean_spec=mean_spec,
-                            mu_spec=mu_spec,
                             prior_spec=prior_spec,
                             ph_spec=ph_spec,
                         )
@@ -11720,13 +8705,8 @@ def run(cfg: DictConfig) -> None:
                             rank=rank,
                             world_size=world_size,
                             distribute_val=distribute_val,
-                            lpips_fn=inline_lpips_fn,
                             val_var_names=val_var_names,
-                            normals_spec=normals_spec,
-                            sims_spec=sims_spec,
                             wandb_run=wandb_run,
-                            mean_spec=mean_spec,
-                            mu_spec=mu_spec,
                             prior_spec=prior_spec,
                             ph_spec=ph_spec,
                             loss_mult=loss_mult,
@@ -11761,29 +8741,12 @@ def run(cfg: DictConfig) -> None:
                         if wandb_run is not None:
                             log_payload: dict[str, Any] = dict(payload)
                             log_payload["samples"] = samples_seen  # same x-axis as train/*
-                            # Geographic sampling-coverage figure for the FIXED val set
-                            # (rank-0). The val set is static, so this is the same figure
-                            # every pass. Sample-image viz + sampled metrics now live in
-                            # the standalone validator (vernier.validate).
-                            for _cov_key, _cov_logger in (
-                                ("val/coverage", geo_val_logger),
-                                ("test/coverage", geo_test_logger),
-                            ):
-                                if _cov_logger is None:
-                                    continue
-                                _vcov = _cov_logger.render(step)
-                                if _vcov is not None:
-                                    import matplotlib.pyplot as plt
-                                    import wandb
-
-                                    log_payload[_cov_key] = wandb.Image(_vcov)
-                                    plt.close(_vcov)
                             if smp_figs:
                                 # FGN repeats each sample key K times. Preserve those
                                 # repeats as a W&B media list instead of letting a dict
                                 # comprehension retain only member K/K.
                                 log_payload.update(_wandb_media_payload(smp_figs))
-                            wandb_run.log(validation_log_payload(cfg, log_payload), step=step)
+                            wandb_run.log(log_payload, step=step)
                             if smp_figs:
                                 _close_mpl_figs(smp_figs)  # skips the samples_meta table / plotly figures
                         if stats_fp is not None:

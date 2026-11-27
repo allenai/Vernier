@@ -1,4 +1,4 @@
-"""Valley moisture (td_valley_k) and the detached td cap (td_cap_grad) in the thermo prior (2026-10-20)."""
+"""Valley moisture (td_valley_k) and the detached td cap (td_cap_grad) in the thermo prior."""
 
 from __future__ import annotations
 

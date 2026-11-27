@@ -1,4 +1,4 @@
-"""prior.terrain_halo (2026-10-14): the thermo prior's elevation anomaly dh = h - smooth(h) and the
+"""prior.terrain_halo: the thermo prior's elevation anomaly dh = h - smooth(h) and the
 val_terrain strata read the terrain grown by the smoothing box's half-width, so no tile pixel's
 box reaches the replicate padding (which put dh = -39 m at the edge of a uniform 10% plane).
 
@@ -9,23 +9,17 @@ Covers the geometry helpers (vernier.physics.thermo), the shared dh helper and i
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import cast
 
 import pytest
 import torch
-from omegaconf import OmegaConf
 
-from vernier.data.fm_loader import _resolve_terrain_halo
-from vernier.data.transforms import MetaNormalize, StreamRandomCrop, StreamRandomFlip, slice_with_margin
+from vernier.data.transforms import MetaNormalize, StreamRandomCrop, slice_with_margin
 from vernier.physics.thermo import box_halo_px, elevation_anomaly
 from vernier.train import (
     _DH_EDGES_M,
     _scalar_bucket_ids,
-    build_terrain_strat,
-    load_cfg,
     prior_physics_inputs,
     terrain_elevation_anomaly,
-    terrain_halo_key,
     terrain_strat_ids,
     thermo_prior_fields,
 )
@@ -251,7 +245,7 @@ def test_halo_keys_cannot_be_registered_keys():
         _crop(register_keys={"terrain": 2})
 
 
-def test_normalize_and_flip_treat_the_halo_like_its_core():
+def test_normalize_treats_the_halo_like_its_core():
     child = SimpleNamespace(
         name="terrain", normalize=True, normalize_vars=["elevation"], data_vars={"terrain": ["elevation", "raw"]}
     )
@@ -259,9 +253,6 @@ def test_normalize_and_flip_treat_the_halo_like_its_core():
     out = MetaNormalize({"terrain": child}, halo_keys=("terrain",))(out)
     assert torch.allclose(out["terrain_halo"][..., P:-P, P:-P], out["terrain"])
     assert out["terrain"][1].eq(1.0).all() and out["terrain"][0].abs().max() < 20  # z-scored elevation only
-    flip = StreamRandomFlip(key_vars={"terrain": ["elevation", "raw"]}, p_h=1.0, p_v=1.0)
-    out = flip(out)
-    assert torch.allclose(out["terrain_halo"][..., P:-P, P:-P], out["terrain"])
     # without halo_keys the HRRR-style `<key>_halo` convention (raw) is untouched
     raw = _crop(crop_mode="center")(_sample())
     kept = raw["terrain_halo"].clone()
@@ -272,4 +263,3 @@ def test_normalize_and_flip_treat_the_halo_like_its_core():
 # config: recipe D sets the flag; an old cfg without it keeps the bare-tile dh
 
 D = "phys_mean_fc_4vars_covhead_d"
-

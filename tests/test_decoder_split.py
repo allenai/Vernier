@@ -1,42 +1,38 @@
-"""smooth_px 0 is the identity (no coefficient-map blur; the S2 recipe uses it) and psi built from the prior alone
-(psi_use_static=False)."""
+"""The covariate decoder's two per-pixel routes: one phi basis per static skip input, psi from the prior alone."""
 
 from __future__ import annotations
 
-import pytest
 import torch
 
-from tests.test_phys_head_configs import HRRR_PX, PX
-from vernier.models.covariate_decoder import CovariateDecoder, _blur2d, _gaussian_kernel1d
-from vernier.train import load_cfg
-
-SMALL = [
-    "model/size=S8",
-    "phys_head.compile_solver=false",
-    f"sizes.xt_size=[4,1,{PX},{PX}]",
-    f"sizes.terrain_size=[4,1,{PX},{PX}]",
-    f"sizes.hrrr_size=[4,1,{HRRR_PX},{HRRR_PX}]",
-    f"sizes.hrrr_cond_size=[4,1,{HRRR_PX},{HRRR_PX}]",
-    f"sizes.aef_size=[64,1,{PX},{PX}]",
-    "backbone_dim=32",
-    "num_blocks=2",
-    "num_heads=2",
-]
+from vernier.models.covariate_decoder import CovariateDecoder
 
 
-def test_psi_from_prior_alone():
-    def make(use_static: bool) -> CovariateDecoder:
-        return CovariateDecoder(
-            8,
-            2,
-            4,
-            [0, 1, 2],
-            [3, 4],
-            psi_prior_bands=True,
-            use_gain=False,
-            psi_band_sigmas=(),
-            psi_use_static=use_static,
-        )
+def _dec() -> CovariateDecoder:
+    torch.manual_seed(0)
+    d = CovariateDecoder(8, 2, 4, {"terrain": [0], "embedding": [1, 2]}, [3, 4], k=4).eval()
+    with torch.no_grad():
+        for h in d.output_heads():  # un-zero the heads so the terms are non-trivial
+            h.weight.normal_(0, 0.1)
+    return d
 
-    with_static, prior_only = make(True), make(False)
-    assert with_static.psi[0].in_channels == 3 + 2 and prior_only.psi[0].in_channels == 2
+
+def test_psi_reads_the_prior_alone_and_phi_the_static_inputs():
+    d = _dec()
+    assert d.psi[0].in_channels == 2
+    assert [b[0].in_channels for b in d.phi_split] == [1, 2] and d.head_a.out_channels == 2 * 2 * 4
+    tokens, skip = torch.randn(2, 8, 1, 3, 3), torch.randn(2, 5, 1, 12, 12)
+    comp = d.components(tokens, skip)
+    moved = skip.clone()
+    moved[:, 1:3] += 1.0  # the embedding channels
+    other = d.components(tokens, moved)
+    assert torch.equal(other["bpsi"], comp["bpsi"]) and torch.equal(other["c"], comp["c"])
+    assert torch.equal(other["aphi_terrain"], comp["aphi_terrain"])
+    assert not torch.allclose(other["aphi_embedding"], comp["aphi_embedding"])
+    torch.testing.assert_close(comp["aphi"], comp["aphi_terrain"] + comp["aphi_embedding"], atol=1e-6, rtol=1e-5)
+
+
+def test_coefficient_maps_reach_the_output_through_bicubic_upsampling_only():
+    d = _dec()
+    tokens, skip = torch.randn(2, 8, 1, 3, 3), torch.randn(2, 5, 1, 12, 12)
+    want = torch.nn.functional.interpolate(d.head_c(tokens[:, :, 0]), size=(12, 12), mode="bicubic")
+    assert torch.equal(d.components(tokens, skip)["c"], want)

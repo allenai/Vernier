@@ -1,38 +1,26 @@
-"""Learned stability alpha — a differentiable replacement for WindNinja's Pasquill table.
+"""Learned stability alpha.
 
-``AlphaNet`` maps five per-pixel atmospheric-state features to the mesh solve's
+``AlphaNet`` maps five per-pixel atmospheric-state features to the wind solve's
 flow-around/flow-over ratio ``alpha`` (see ``projection3d.mass_project_mesh``):
 
     alpha(x, t) = f_theta(dtemp, slope, cos_zen, cloud, speed)   in [alpha_min, alpha_max]
 
-It is the smooth, trainable analogue of the piecewise-constant Pasquill lookup
-(``wn_alpha.py``): same physical inputs, same output range [0.2, 5.0] by default,
-but with gradients — the implicit-diff solve already provides per-pixel
-``dL/dalpha`` (the same path that calibrates ``proj3d_alpha``/``stab_alpha_k``),
-so the net can be trained end-to-end against real observations.
+It is a smooth, differentiable stand-in for a stability-class lookup (the Pasquill classes
+map solar forcing, cloud cover and wind speed to a piecewise-constant value in the same
+[0.2, 5.0] range): the implicit-diff solve provides per-pixel ``dL/dalpha``, so the net is
+fitted against observations.
 
-Design guardrails (why this is safe to bolt on):
-
-* ~385 parameters (5 -> 16 -> 16 -> 1): a physics dial, not a model. The
-  downstream UNet carries the expressive capacity; this only decides how the
+* ~385 parameters (5 -> 16 -> 16 -> 1): a physics dial, not a model. It only decides how the
   mass-conservation response is ROUTED (around vs over terrain).
 * CONSTANT-INIT: the last layer is zero-initialized with its bias set so the
-  net outputs exactly ``init_alpha`` everywhere — enabling it is behavior-
-  preserving at step 0 and strictly reversible.
-* Bounded output: sigmoid onto [alpha_min, alpha_max] (WindNinja's A..F class
-  range) — the optimizer cannot push the solver into degenerate regimes.
-* SHRINKAGE WARNING: do NOT train this on station MSE alone. Amplitude-
-  controlling parameters trained on gauge MSE converge to the r^2-shrinkage
-  point (muted texture; see wiki/prior.md). Pair the fit with a structure term
-  (``calibrate_prior.py --lambda-struct``) or a downstream task loss.
+  net outputs exactly ``init_alpha`` everywhere.
+* Bounded output: sigmoid onto [alpha_min, alpha_max] — an optimizer cannot push the solver
+  into degenerate regimes.
 
-Integration status: ``WindPriorConfig(alpha_source="learned", alpha_net=net)``
-routes this through ``compute_wind_prior`` (mesh only). Wiring exists on the
-calibration side (``calibrate_prior.py --fit-alpha-net`` builds the net and adds
-``net.parameters()`` to the optimizer; ``eval_prior_dense.py --alpha-net-weights``
-scores a trained one) — there is no yaml path, since ``alpha_net`` is an nn.Module.
-Not enabled in any pinned recipe: judged null three times against the fixed alpha
-(the last time under momentum), so this is kept as tested negative-result code.
+``WindPriorConfig(alpha_source="learned", alpha_net=net)`` routes it through
+``compute_wind_prior``; the trainer loads the frozen weights named by
+``prior.alpha_net_weights``. The five-channel layout is fixed by those weights. The prior
+passes no cloud field, so the cloud channel is a constant 0 there.
 """
 
 from __future__ import annotations

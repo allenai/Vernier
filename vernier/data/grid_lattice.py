@@ -1,22 +1,19 @@
-"""The canonical fine (100 m) lattice and the true HRRR cells (wiki/data/grid_registration.md).
+"""The canonical fine (100 m) lattice and the true HRRR cells.
 
-Two grids, kept apart on purpose (option D of the PR #66 review, 2026-10-16):
+Two grids, kept apart on purpose:
 
 * **HRRR 3 km cells** — cell ``(0, 0)`` is centred on the projection of the GRIB first grid
-  point; its edges sit ``dx/2`` outside (``vernier/data/hrrr_grid.yaml`` ``extent.projected_m``,
-  exact since 2026-10-14). HRRR is placed onto a sample by coordinates (``register_coarse``), so
-  it never needs to nest in the fine lattice. The 3 km blocks of the derived stores
-  (``z0_coarse``, ``lc_thermal_coarse``) are area-weighted means over these TRUE cells
-  (:func:`hrrr_cell_mean`).
-* **The fine lattice** — ``hrrr_grid.yaml`` ``fine_lattice``: edges at the PRE-2026-10-14 yaml
-  corner (53.08 m west / 0.08 m north of the true HRRR corner) + ``100 * i``. Terrain, WindNinja
-  and ECOSTRESS were all built on it, so anchoring here keeps the two most expensive stores
-  (WindNinja 28 TB, ECOSTRESS 2 TB) bit-exact. Every fine store, the station target raster and
-  each fine child's cut share its centres ``x_edge + 50 + 100 * i``. Its centres sit +46.92 /
-  +0.08 m from the centres of the exact 100 m refinement of the HRRR grid (:meth:`Lattice.hrrr`).
+  point; its edges sit ``dx/2`` outside (``vernier/data/hrrr_grid.yaml`` ``extent.projected_m``).
+  HRRR is placed onto a sample by coordinates (``register_coarse``), so
+  it never needs to nest in the fine lattice. 3 km blocks of a fine field are area-weighted
+  means over these TRUE cells (:func:`hrrr_cell_mean`).
+* **The fine lattice** — ``hrrr_grid.yaml`` ``fine_lattice``: edges at a corner 53.08 m west /
+  0.08 m north of the true HRRR corner, + ``100 * i``. The 100 m stores are built on it. Every
+  fine store, the station target raster and each fine child's cut share its centres
+  ``x_edge + 50 + 100 * i``. Its centres sit +46.92 / +0.08 m from the centres of the exact
+  100 m refinement of the HRRR grid (:meth:`Lattice.hrrr`).
 
-Under ``grid_registration: lattice`` (a top-level run-config key; ABSENT = ``legacy`` so an
-old run's saved cfg.yaml rescores unchanged) the loader:
+Under ``grid_registration: lattice`` (a top-level run-config key; ABSENT = ``legacy``) the loader:
 
 * snaps each sample query so its bbox edges are lattice edges (:meth:`Lattice.snap_query`) —
   the target raster's pixel centres are then lattice centres, and every fine child's
@@ -83,8 +80,7 @@ def fine_lattice_res() -> float:
 
 def fine_extent() -> dict[str, float]:
     """The HRRR rectangle on the fine lattice: ``x_min``/``y_min`` = the fine-lattice corner, and the
-    HRRR grid's ``nx * dx`` / ``ny * dy`` span. This is the pre-2026-10-14 ``extent.projected_m``,
-    the grid every fine-store builder lays its pixels on."""
+    HRRR grid's ``nx * dx`` / ``ny * dy`` span: the grid every fine-store builder lays its pixels on."""
     g = hrrr_grid_spec()
     x0, y0 = fine_lattice_edge()
     return {
@@ -215,8 +211,8 @@ def check_on_lattice(
                 raise GridRegistrationError(
                     f"{name}: {axis} pixel centres sit {float(np.median(r)):+.2f} m off the {lattice.res:g} m "
                     f"fine lattice (tolerance {tol_m:g} m). Correct the store's labels with `coord_offset_m`, "
-                    "or rebuild it on the lattice (wiki/data/grid_registration.md); "
-                    "grid_registration=legacy restores the old unregistered loader."
+                    "or rebuild it on the lattice; "
+                    "grid_registration=legacy reads it unchecked."
                 )
         want = lattice.centres_between(min(s.start, s.stop), max(s.start, s.stop), axis)
         if v.size != want.size:
@@ -248,8 +244,7 @@ def require_on_lattice(x: np.ndarray, y: np.ndarray, *, tol_m: float = 1.0, what
         if float(np.abs(r).max()) > tol_m:
             raise ValueError(
                 f"{what}: {axis} pixel centres sit {float(r[0]):+.2f} m off the {res:g} m fine lattice "
-                f"(tol {tol_m:g} m). Use a centre-labelled terrain store (glo30_terrain_100m_v1016.zarr; "
-                "wiki/data/grid_registration.md)."
+                f"(tol {tol_m:g} m). Use a centre-labelled terrain store."
             )
     return lat
 
@@ -300,7 +295,7 @@ def hrrr_cell_mean(
     ``valid`` (default: finite ``a``) masks pixels out; a cell with no valid area is NaN.
 
     Exact for any grid placement, so the derived stores' 3 km blocks land on the HRRR cells even
-    though the fine lattice does not nest in them (they sat 900 m off before 2026-10-14)."""
+    though the fine lattice does not nest in them."""
     y_centres = np.asarray(y_centres, dtype=np.float64)
     x_centres = np.asarray(x_centres, dtype=np.float64)
     if a.shape != (y_centres.size, x_centres.size):
@@ -352,8 +347,8 @@ def hrrr_block_phase(centres: np.ndarray, block: int, axis: str, *, tol_m: float
 
 def block_mean(a: np.ndarray, block: int, phase: tuple[int, int] = (0, 0)) -> np.ndarray:
     """Mean over ``block x block`` cells of a 2-D array, broadcast back to the fine grid, with block
-    boundaries at row/col ``phase + k*block`` (``(0, 0)`` = blocks start at the array origin, the
-    pre-2026-10-14 builders). Partial blocks at either edge are edge-padded."""
+    boundaries at row/col ``phase + k*block`` (``(0, 0)`` = blocks start at the array origin).
+    Partial blocks at either edge are edge-padded."""
     h, w = a.shape
     py0, px0 = (-int(phase[0])) % block, (-int(phase[1])) % block
     py1, px1 = (-(py0 + h)) % block, (-(px0 + w)) % block

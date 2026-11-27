@@ -71,7 +71,7 @@ def test_allowed_sets_are_the_dataclass_fields_plus_glue():
     assert "alpha_net" in wind and "alpha_net" not in allowed["prior"]
     assert wind - {"alpha_net"} <= allowed["prior"]
     assert {f.name for f in dataclasses.fields(ThermoPriorConfig)} <= allowed["prior.thermo"]
-    for k in ("gain", "a_jh", "halo_inputs", "terrain_halo", "hybrid_fine", "momentum_iters", "momentum_drag"):
+    for k in ("gain", "halo_inputs", "terrain_halo", "hybrid_fine", "momentum_iters", "momentum_drag"):
         assert k in allowed["prior"], k
     assert "gain" in allowed["prior.thermo"]
     assert {"solver", "pins_solver", "variant", "temperature_mode"} <= allowed["phys_head"]

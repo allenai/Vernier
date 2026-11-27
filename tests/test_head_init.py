@@ -17,11 +17,7 @@ from vernier.train import load_cfg
 
 
 def _dec(std: float) -> CovariateDecoder:
-    return CovariateDecoder(
-        32, 4, 8, list(range(6)), list(range(6, 10)), hidden=16, k=4, smooth_px=0.0, use_gain=False,
-        psi_prior_bands=True, psi_k=4, psi_band_sigmas=(), psi_use_static=False, token_context=False,
-        token_proj=False, head_init_std=std,
-    )  # fmt: skip
+    return CovariateDecoder(32, 4, 8, {"static": list(range(6))}, list(range(6, 10)), k=4, psi_k=4, head_init_std=std)
 
 
 def test_default_is_an_exact_zero_start():

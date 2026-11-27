@@ -1,5 +1,5 @@
 """Unit tests for the thermo prior (vernier/physics/thermo.py): neutral-reference
-bit-exactness, lapse/cold-pool/cap sign physics, flip-equivariance of the
+bit-exactness, lapse/stability/cap sign physics, flip-equivariance of the
 elevation smoothing, coarse->fine lifting, and calibration-grade gradients."""
 
 from __future__ import annotations
@@ -13,16 +13,18 @@ from vernier.physics import ThermoPriorConfig, compute_thermo_prior, elevation_a
 
 
 def test_thermo_config_rejects_nonpositive_divisors():
-    # stab_dT0 / coast_L / l_coarse are fixed shape-constant DIVISORS in the prior — a
+    # stab_dT0 / td_valley_d / l_coarse are fixed shape-constant DIVISORS in the prior — a
     # zero or negative value would divide-by-zero / invert the physics silently. Defaults
     # (all > 0) construct fine; each bad value is rejected up front.
     assert ThermoPriorConfig().stab_dT0 > 0  # defaults are valid
     with pytest.raises(ValueError, match="stab_dT0"):
         ThermoPriorConfig(stab_dT0=0.0)
-    with pytest.raises(ValueError, match="coast_L"):
-        ThermoPriorConfig(coast_L=-1.0)
+    with pytest.raises(ValueError, match="td_valley_d"):
+        ThermoPriorConfig(td_valley_d=-1.0)
     with pytest.raises(ValueError, match="l_coarse"):
         ThermoPriorConfig(l_coarse=0.0)
+    with pytest.raises(ValueError, match="gamma_eff_max"):
+        ThermoPriorConfig(gamma_eff_max=0.0)
 
 
 DX = 100.0
@@ -72,7 +74,7 @@ class TestComputeThermoPrior:
         t, td = _fields()
         t = t + torch.randn_like(t)
         td = td + torch.randn_like(td)
-        cfg = ThermoPriorConfig(gamma_t=0.0, gamma_t_stab=0.0, gamma_td=0.0, cold_pool_c=0.0)
+        cfg = ThermoPriorConfig(gamma_t=0.0, gamma_t_stab=0.0, gamma_td=0.0)
         t_p, td_p = compute_thermo_prior(t, td, _hill()[None], HW, DX, cfg)
         assert t_p is not None and td_p is not None
         assert torch.equal(t_p, t.float()) and torch.equal(td_p, td.float())
@@ -138,25 +140,6 @@ class TestComputeThermoPrior:
         with pytest.raises(ValueError, match="gamma_eff_max"):
             ThermoPriorConfig(gamma_eff_max=0.0)
 
-    def test_cold_pool_only_cools_valleys_at_night(self):
-        # inverted hill = valley; compare cold_pool on/off under stable conditions
-        valley = -_hill()[None]
-        t, _ = _fields()
-        night = dict(t2m=torch.full((1, 1, 64, 64), 290.0), skin_t=torch.full((1, 1, 64, 64), 284.0))
-        base = ThermoPriorConfig(gamma_t=0.0065)
-        pool = ThermoPriorConfig(gamma_t=0.0065, cold_pool_c=0.01)
-        t_b, _ = compute_thermo_prior(t, None, valley, HW, DX, base, t2m=night["t2m"], skin_t=night["skin_t"])
-        t_p, _ = compute_thermo_prior(t, None, valley, HW, DX, pool, t2m=night["t2m"], skin_t=night["skin_t"])
-        assert t_b is not None and t_p is not None
-        assert (t_p - t_b)[0, 0, 32, 32] < -0.1  # valley floor: extra cooling
-        assert (t_p - t_b)[0, 0, 2, 2].abs() < 1e-3  # plain/ridge: untouched
-        # daytime (unstable): the pool term is gated off entirely
-        day = dict(t2m=torch.full((1, 1, 64, 64), 290.0), skin_t=torch.full((1, 1, 64, 64), 296.0))
-        t_bd, _ = compute_thermo_prior(t, None, valley, HW, DX, base, t2m=day["t2m"], skin_t=day["skin_t"])
-        t_pd, _ = compute_thermo_prior(t, None, valley, HW, DX, pool, t2m=day["t2m"], skin_t=day["skin_t"])
-        assert t_bd is not None and t_pd is not None
-        assert torch.allclose(t_bd, t_pd)
-
     def test_td_capped_at_t(self):
         # near-saturated air + a lapse gap would push td above t in valleys; the cap forbids it
         t, td = _fields(t0=285.0, td0=284.9)
@@ -175,13 +158,13 @@ class TestComputeThermoPrior:
         gt = torch.tensor(0.0065, requires_grad=True)
         gts = torch.tensor(0.003, requires_grad=True)
         gtd = torch.tensor(0.0018, requires_grad=True)
-        cp = torch.tensor(0.005, requires_grad=True)
-        cfg = ThermoPriorConfig(gamma_t=gt, gamma_t_stab=gts, gamma_td=gtd, cold_pool_c=cp)
+        tvk = torch.tensor(1.2, requires_grad=True)
+        cfg = ThermoPriorConfig(gamma_t=gt, gamma_t_stab=gts, gamma_td=gtd, td_valley_k=tvk)
         thermo = dict(t2m=torch.full((1, 1, 64, 64), 290.0), skin_t=torch.full((1, 1, 64, 64), 285.0))
         t_p, td_p = compute_thermo_prior(t, td, _hill()[None], HW, DX, cfg, t2m=thermo["t2m"], skin_t=thermo["skin_t"])
         assert t_p is not None and td_p is not None
         (t_p.square().mean() + td_p.square().mean()).backward()
-        for p in (gt, gts, gtd, cp):
+        for p in (gt, gts, gtd, tvk):
             assert p.grad is not None and torch.isfinite(p.grad)
 
     def test_flip_safety_end_to_end(self):
@@ -208,14 +191,14 @@ class TestSplitTdLapse:
         return t, td, ele, thermo
 
     def test_default_is_bit_exact_single_lapse(self):
-        # gamma_td_up=None (the default) must reproduce the pre-split formula exactly
+        # gamma_td_up=None (the default) is the single-lapse formula exactly
         t, td, ele, thermo = self._inputs(td_off=-1.0)
-        cfg = ThermoPriorConfig(gamma_t=0.00302, gamma_t_stab=0.008797, gamma_td=0.004921, cold_pool_c=0.005392)
+        cfg = ThermoPriorConfig(gamma_t=0.00302, gamma_t_stab=0.008797, gamma_td=0.004921)
         assert cfg.gamma_td_up is None
         t_p, td_p = compute_thermo_prior(t, td, ele, HW, DX, cfg, **thermo)
         assert t_p is not None and td_p is not None
         dh = elevation_anomaly(torch.broadcast_to(ele.float(), t.shape), DX, cfg.l_coarse)
-        td_ref = torch.minimum(td.float() - cfg.gamma_td * dh, t_p)  # the old td line + cap
+        td_ref = torch.minimum(td.float() - cfg.gamma_td * dh, t_p)  # one lapse + cap
         assert torch.equal(td_p, td_ref)
         # and the split with equal slopes is the same field
         _, td_eq = compute_thermo_prior(
@@ -248,7 +231,7 @@ class TestSplitTdLapse:
     def test_td_cap_still_holds(self):
         # near-saturated air, valley side moistens past t: the cap must still bind with the split on
         t, td, ele, thermo = self._inputs(td_off=-0.05)
-        cfg = ThermoPriorConfig(gamma_t=0.00302, gamma_td=0.006, gamma_td_up=0.0001, cold_pool_c=0.005)
+        cfg = ThermoPriorConfig(gamma_t=0.00302, gamma_td=0.006, gamma_td_up=0.0001)
         t_p, td_p = compute_thermo_prior(t, td, ele, HW, DX, cfg, **thermo)
         assert t_p is not None and td_p is not None
         assert (td_p <= t_p).all()
@@ -265,124 +248,3 @@ class TestSplitTdLapse:
         td_p.square().mean().backward()
         for p in (gtd, gup):
             assert p.grad is not None and torch.isfinite(p.grad) and p.grad != 0
-
-
-class TestCoastalTerm:
-    def _dist(self, n=64):
-        # distance grows eastward from a west-coast: column j at j*0.5 km
-        return (torch.arange(n * 1.0).view(1, 1, 1, n) * 0.5).expand(1, 1, n, n)
-
-    def test_inert_without_dist_or_amplitudes(self):
-        t, td = _fields()
-        cfg0 = ThermoPriorConfig(gamma_t=0.0, gamma_td=0.0, coast_t=-1.5, coast_td=1.0)
-        # amplitudes set but no dist input -> bit-exact neutral
-        t_p, td_p = compute_thermo_prior(t, td, _hill()[None], HW, DX, cfg0)
-        assert t_p is not None and td_p is not None
-        assert torch.equal(t_p, t.float()) and torch.equal(td_p, td.float())
-        # dist supplied but amplitudes 0 -> bit-exact neutral
-        cfg1 = ThermoPriorConfig(gamma_t=0.0, gamma_td=0.0)
-        t_p, td_p = compute_thermo_prior(t, td, _hill()[None], HW, DX, cfg1, dist_coast_km=self._dist())
-        assert t_p is not None and td_p is not None
-        assert torch.equal(t_p, t.float()) and torch.equal(td_p, td.float())
-
-    def test_signed_amplitudes_and_decay(self):
-        t, td = _fields()
-        flat = torch.zeros(1, 64, 64)
-        cfg = ThermoPriorConfig(gamma_t=0.0, gamma_td=0.0, coast_t=-1.5, coast_td=1.0, coast_L=25000.0)
-        t_p, td_p = compute_thermo_prior(t, td, flat, HW, DX, cfg, dist_coast_km=self._dist())
-        assert t_p is not None and td_p is not None
-        # at the coast (col 0, dist 0): full amplitude, canonical signs (cooler, moister)
-        assert torch.allclose((t_p - t)[0, 0, :, 0], torch.full((64,), -1.5), atol=1e-5)
-        assert torch.allclose((td_p - td)[0, 0, :, 0], torch.full((64,), 1.0), atol=1e-5)
-        # decay: |effect| falls monotonically inland and is ~gone far away
-        eff = (t_p - t)[0, 0, 32]
-        assert eff[0] < eff[32] < eff[63] <= 0
-        assert float(eff[63].abs()) < 0.5  # 31.5 km inland > L: substantially decayed
-
-    def test_cap_applies_after_coastal_moistening(self):
-        # strong coastal moistening pushes td above t2m near the coast -> the cap holds
-        t, td = _fields(t0=285.0, td0=284.8)
-        flat = torch.zeros(1, 64, 64)
-        cfg = ThermoPriorConfig(gamma_t=0.0, gamma_td=0.0, coast_td=2.0)
-        t_p, td_p = compute_thermo_prior(t, td, flat, HW, DX, cfg, dist_coast_km=self._dist())
-        assert t_p is not None and td_p is not None
-        assert (td_p <= t_p + 1e-6).all()
-
-    def test_gradients_flow_through_signed_amplitudes(self):
-        t, td = _fields()
-        ct = torch.tensor(-0.5, requires_grad=True)
-        ctd = torch.tensor(0.5, requires_grad=True)
-        cfg = ThermoPriorConfig(gamma_t=0.0065, gamma_td=0.0018, coast_t=ct, coast_td=ctd)
-        t_p, td_p = compute_thermo_prior(t, td, _hill()[None], HW, DX, cfg, dist_coast_km=self._dist())
-        assert t_p is not None and td_p is not None
-        (t_p.square().mean() + td_p.square().mean()).backward()
-        assert ct.grad is not None and ctd.grad is not None
-        assert torch.isfinite(ct.grad) and torch.isfinite(ctd.grad) and float(ct.grad.abs()) > 0
-
-
-class TestLandCoverTerm:
-    def _lc_dev(self, n=64):
-        # a warm-anomaly block (dev +0.8) in the west half, cool (-0.8) in the east
-        dev = torch.full((1, 1, n, n), -0.8)
-        dev[..., :, : n // 2] = 0.8
-        return dev
-
-    def _gate(self, dtemp_val, n=64):
-        return dict(
-            t2m=torch.full((1, 1, n, n), 290.0),
-            skin_t=torch.full((1, 1, n, n), 290.0 + dtemp_val),
-        )
-
-    def test_inert_without_inputs_or_amplitudes(self):
-        t, td = _fields()
-        flat = torch.zeros(1, 64, 64)
-        # amplitudes on, but no lc_dev -> bit-exact neutral
-        cfg = ThermoPriorConfig(gamma_t=0.0, gamma_td=0.0, lc_t=1.0, lc_td=-1.0)
-        t_p, td_p = compute_thermo_prior(t, td, flat, HW, DX, cfg, **{k: v for k, v in self._gate(5.0).items()})
-        assert t_p is not None and torch.equal(t_p, t.float())
-        # lc_dev supplied but amplitudes 0 -> bit-exact neutral
-        cfg0 = ThermoPriorConfig(gamma_t=0.0, gamma_td=0.0)
-        t_p, td_p = compute_thermo_prior(t, td, flat, HW, DX, cfg0, lc_dev=self._lc_dev())
-        assert t_p is not None and td_p is not None
-        assert torch.equal(t_p, t.float()) and torch.equal(td_p, td.float())
-        # amplitudes + lc_dev but NO dtemp (gate driver missing) -> neutral
-        t_p, td_p = compute_thermo_prior(t, td, flat, HW, DX, cfg, lc_dev=self._lc_dev())
-        assert t_p is not None and torch.equal(t_p, t.float())
-
-    def test_day_gated_signed_contrast(self):
-        t, td = _fields(t0=295.0, td0=275.0)
-        flat = torch.zeros(1, 64, 64)
-        cfg = ThermoPriorConfig(gamma_t=0.0, gamma_td=0.0, lc_t=1.5, lc_td=-1.0)
-        day = self._gate(6.0)  # strong surface heating -> gate ~ tanh(2) ~ 0.96
-        t_p, td_p = compute_thermo_prior(t, td, flat, HW, DX, cfg, lc_dev=self._lc_dev(), **day)
-        assert t_p is not None and td_p is not None
-        w = 0.8 * torch.tanh(torch.tensor(2.0))
-        # west (dev +0.8): warmer by lc_t*dev*gate, drier by |lc_td|*dev*gate
-        assert torch.allclose((t_p - t)[0, 0, :, 0], torch.full((64,), float(1.5 * w)), atol=1e-4)
-        assert torch.allclose((td_p - td)[0, 0, :, 0], torch.full((64,), float(-1.0 * w)), atol=1e-4)
-        # east (dev -0.8): the reverse sign
-        assert torch.allclose((t_p - t)[0, 0, :, -1], torch.full((64,), float(-1.5 * w)), atol=1e-4)
-        # NIGHT (surface cooler): gate closes -> bit-exact neutral
-        night = self._gate(-6.0)
-        t_n, td_n = compute_thermo_prior(t, td, flat, HW, DX, cfg, lc_dev=self._lc_dev(), **night)
-        assert t_n is not None and td_n is not None
-        assert torch.allclose(t_n, t.float()) and torch.allclose(td_n, td.float())
-
-    def test_gradients_flow_through_lc_amplitudes(self):
-        t, td = _fields()
-        lt = torch.tensor(0.5, requires_grad=True)
-        ltd = torch.tensor(-0.5, requires_grad=True)
-        cfg = ThermoPriorConfig(gamma_t=0.0065, gamma_td=0.0018, lc_t=lt, lc_td=ltd)
-        t_p, td_p = compute_thermo_prior(t, td, _hill()[None], HW, DX, cfg, lc_dev=self._lc_dev(), **self._gate(4.0))
-        assert t_p is not None and td_p is not None
-        (t_p.square().mean() + td_p.square().mean()).backward()
-        assert lt.grad is not None and ltd.grad is not None
-        assert torch.isfinite(lt.grad) and float(lt.grad.abs()) > 0
-
-    def test_nlcd_thermal_lut(self):
-        from vernier.physics import nlcd_to_thermal
-
-        codes = torch.tensor([[11, 24], [82, 999]])
-        vals = nlcd_to_thermal(codes)
-        assert vals[0, 0] == -1.0 and vals[0, 1] == 1.0  # water cool, urban hot
-        assert vals[1, 0] == -0.5 and vals[1, 1] == 0.0  # crops cool-ish; unknown neutral

@@ -41,7 +41,7 @@ def _stub_eval(monkeypatch, n_bg_channels: int, n_batches: int = 2):
 
     monkeypatch.setattr(train, "split_batch", split)
     monkeypatch.setattr(train, "regress_predict", predict)
-    kwargs = dict(nfe=1, var_names=["u10"], image_metrics=False, regression=True)
+    kwargs = dict(nfe=1, var_names=["u10"], regression=True)
     return torch.nn.Identity(), batches, kwargs
 
 

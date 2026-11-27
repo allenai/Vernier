@@ -1,4 +1,4 @@
-"""prior.elev_nan_sea_level (2026-10-20): loader-zero-filled NaN terrain (open ocean) reads 0 m, not the stats mean."""
+"""prior.elev_nan_sea_level: loader-zero-filled NaN terrain (open ocean) reads 0 m, not the stats mean."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def _spec(on: bool):
 def test_nan_cells_become_sea_level_only_when_on():
     t = _terrain()
     off, on = _elev_m(t, _spec(False)), _elev_m(t, _spec(True))
-    assert abs(float(off[0, 0, 0, 0]) - MEAN) < 1.0  # legacy: the stats mean
+    assert abs(float(off[0, 0, 0, 0]) - MEAN) < 1.0  # off: the stats mean
     assert float(on[0, 0, 0, 0]) == 0.0
     # every other cell is unchanged (incl. real land that sits at the mean elevation)
     mask = torch.ones_like(on, dtype=torch.bool)

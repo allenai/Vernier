@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from vernier.physics.prior_pins import PIN_SCALARS, resolve_auto_pins
 from vernier.train import load_cfg
 
 RECIPE = "phys_mean_fc_4vars_covhead_reg_halo"

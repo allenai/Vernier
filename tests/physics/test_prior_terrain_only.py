@@ -1,14 +1,11 @@
-"""prior.proj3d_remove=terrain (2026-11-06, Searchlight tile seams).
+"""``prior.proj3d_remove``: which divergence the mass solve removes.
 
-The legacy mass solve removes the WHOLE divergence of the constructed wind, including the 3 km background's own
+``full`` removes the WHOLE divergence of the interpolated wind, including the 3 km background's own
 (fronts, sea breezes, a cyclone's inflow). Removed relative to the solve domain, that correction grows with distance from
-the domain centre, so neighbouring crops disagree and a whole-domain solve distorts the large-scale flow. The terrain-only
-mode keeps the background's divergence and removes only what the terrain adds."""
+the domain centre, so neighbouring tiles disagree and a whole-domain solve distorts the large-scale flow. ``terrain``
+keeps the background's divergence and removes only what the terrain adds."""
 
 from __future__ import annotations
-
-import dataclasses
-from typing import Any
 
 import pytest
 import torch
@@ -23,9 +20,8 @@ def _prior(big: torch.Tensor, ub: torch.Tensor, vb: torch.Tensor, cfg: WindPrior
     core = halo[P:-P, P:-P].reshape(1, 1, H, W)
     u = ub[oy + P : oy + P + H, ox + P : ox + P + W].reshape(1, 1, H, W)
     v = vb[oy + P : oy + P + H, ox + P : ox + P + W].reshape(1, 1, H, W)
-    z = torch.full_like(u, 0.03)
     uo, vo = compute_wind_prior(
-        u, v, core, z, torch.zeros_like(z), z, (H, W), DX, cfg,
+        u, v, core, (H, W), DX, cfg,
         upsample_mode="bicubic", elevation_halo=halo.reshape(1, 1, H + 2 * P, W + 2 * P),
     )  # fmt: skip
     return uo[0, 0], vo[0, 0]
@@ -39,37 +35,34 @@ def _convergent(n: int, k: float = 0.03):
     return 6.0 - k * (xx - c), -k * (yy - c)
 
 
-RECIPE: dict[str, Any] = dict(proj3d_forcing="anomaly", proj3d_pad_px=P)  # the shipped massT solve domain
-
-
-def test_default_is_the_legacy_removal_and_bad_values_raise():
+def test_default_and_bad_values():
     assert WindPriorConfig().proj3d_remove == "full"
     with pytest.raises(ValueError, match="proj3d_remove"):
-        WindPriorConfig(projection="mesh", proj3d_remove="bogus")
+        WindPriorConfig(proj3d_remove="bogus")
     with pytest.raises(ValueError, match="momentum_iters"):
-        _cfg("fsmom6", proj3d_remove="terrain")
+        _cfg("lfsmom2", proj3d_remove="terrain")
 
 
 def test_flat_terrain_keeps_the_background_divergence():
     n = H + 2 * P
     big = torch.full((n, n), 1200.0)
     ub, vb = _convergent(n)
-    full = _prior(big, ub, vb, _cfg(**RECIPE))
-    terr = _prior(big, ub, vb, _cfg(proj3d_remove="terrain", **RECIPE))
-    unprojected = _prior(big, ub, vb, dataclasses.replace(_cfg(**RECIPE), projection="none"))
-    # no terrain -> nothing to remove: the terrain-only prior is the construction itself
-    for a, b in zip(terr, unprojected):
+    full = _prior(big, ub, vb, _cfg())
+    terr = _prior(big, ub, vb, _cfg(proj3d_remove="terrain"))
+    background = ub[P:-P, P:-P], vb[P:-P, P:-P]
+    # no terrain -> nothing to remove: the terrain-only prior is the background itself
+    for a, b in zip(terr, background):
         torch.testing.assert_close(a, b, rtol=0, atol=1e-4)
-    # while the legacy solve rewrites the convergent flow
-    assert float((full[0] - unprojected[0]).abs().max()) > 0.2
+    # while the full removal rewrites the convergent flow
+    assert float((full[0] - background[0]).abs().max()) > 0.2
 
 
-def test_non_divergent_background_matches_the_legacy_solve():
+def test_non_divergent_background_matches_the_full_removal():
     n = H + 2 * P
     big = _bumps(n, seed=2)
     ub, vb = torch.full((n, n), 6.0), torch.zeros(n, n)
-    full = _prior(big, ub, vb, _cfg(**RECIPE))
-    terr = _prior(big, ub, vb, _cfg(proj3d_remove="terrain", **RECIPE))
+    full = _prior(big, ub, vb, _cfg())
+    terr = _prior(big, ub, vb, _cfg(proj3d_remove="terrain"))
     # a uniform background has no divergence of its own: the flat-terrain solve leaves it alone and the two modes agree
     for a, b in zip(terr, full):
         torch.testing.assert_close(a, b, rtol=0, atol=2e-3)
@@ -88,12 +81,12 @@ def test_terrain_only_removal_makes_a_convergent_prior_crop_independent():
     n = H + 2 * P + shift
     ub, vb = _convergent(n)
     flat = torch.full((n, n), 1200.0)
-    full, terr = (_cfg(proj3d_remove=m, **RECIPE) for m in ("full", "terrain"))
-    # flat ground: the legacy disagreement is the background artifact alone, and terrain-only removes all of it
+    full, terr = (_cfg(proj3d_remove=m) for m in ("full", "terrain"))
+    # flat ground: the full removal's disagreement is the background artifact alone, and terrain-only removes all of it
     assert _crop_disagreement(flat, ub, vb, full, shift) > 0.3
     assert _crop_disagreement(flat, ub, vb, terr, shift) < 1e-3
     # hills: what remains is the hills near the crop edges (the uniform-flow floor, same in both modes) plus the
-    # convergence interacting with the hills -- about 3x below the legacy disagreement (2026-11-06 probe: 0.55 -> 0.18)
+    # convergence interacting with the hills -- about 3x below the full removal's disagreement
     big = _bumps(n, seed=1)
     d_full, d_terr = _crop_disagreement(big, ub, vb, full, shift), _crop_disagreement(big, ub, vb, terr, shift)
     floor = _crop_disagreement(big, torch.full((n, n), 6.0), torch.zeros(n, n), full, shift)

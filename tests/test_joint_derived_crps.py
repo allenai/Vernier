@@ -184,14 +184,14 @@ def test_incompatible_integrated_crps_configs_fail_early(path, value, match):
         build_derived_loss_spec(cfg, ["u10", "v10"])
 
 
-@pytest.mark.parametrize("injection", ["addition", "spatial_adaln"])
-def test_integrated_crps_backpropagates_without_new_model_channels(injection):
+@pytest.mark.parametrize("noise", ["weather", "global"])
+def test_integrated_crps_backpropagates_without_new_model_channels(noise):
     from tests.test_fgn import _inputs, _model
 
-    model = _model(injection=injection)
+    model = _model(noise)
     parameter_keys = list(model.state_dict())
-    xt, t, terrain, rough = _inputs(batch=1)
-    prediction = model(xt, t, terrain=terrain, rough=rough, num_members=2)
+    xt, t, data = _inputs(batch=1)
+    prediction = model(xt, t, **data, num_members=2)
     _route(config(), prediction, xt, None).backward()
     assert prediction.shape[2] == 2 and list(model.state_dict()) == parameter_keys
     assert any(p.grad is not None and bool(p.grad.abs().sum()) for p in model.parameters())

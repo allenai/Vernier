@@ -9,7 +9,6 @@ import pytest
 from omegaconf import OmegaConf
 
 from vernier.checkpoint_selection import checkpoint_criterion
-from vernier.fgn_mode import apply_deterministic_fgn
 from vernier.train import load_cfg
 
 VARS4 = ("u10", "v10", "t2m", "td")
@@ -17,7 +16,6 @@ VARS4 = ("u10", "v10", "t2m", "td")
 
 def _criterion(master: str):
     cfg = load_cfg([], config_name=master)
-    apply_deterministic_fgn(cfg)
     return checkpoint_criterion(cfg)
 
 

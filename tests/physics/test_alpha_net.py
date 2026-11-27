@@ -1,5 +1,5 @@
 """Tests for the learned stability alpha (``vernier.physics.alpha_net``): constant
-init, output bounds, feature contract, gradient flow through the mesh solve,
+init, output bounds, feature contract, gradient flow through the solve,
 and config validation."""
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ class TestModule:
 
     def test_batched_elevation_shapes(self):
         """The real pipeline ships elevation batched — (B,1,H,W) and (B,H,W) must
-        both work (the 2026-08-13 first-launch crash was a (H,W)-only assumption)."""
+        both work."""
         spd = torch.ones(3, 1, 8, 8)
         cz = torch.full((3, 1, 1, 1), 0.5)
         ramp = torch.arange(64.0).reshape(8, 8)
@@ -65,48 +65,35 @@ class TestModule:
         assert float((a[0] - a[1]).abs().max()) > 1e-4
 
 
-class TestMeshIntegration:
-    def _run(self, net):
-        from vernier.physics.prior import WindPriorConfig, compute_wind_prior
-
-        cfg = WindPriorConfig(
-            projection="mesh",
-            proj3d_layers=4,
-            proj3d_iters=250,
-            jh_enabled=False,
-            alpha_source="learned",
-            alpha_net=net,
-        )
+class TestSolveIntegration:
+    @staticmethod
+    def _inputs():
         u_lr = torch.full((1, 1, 1, 5, 5), 3.0)
         v_lr = torch.zeros(1, 1, 1, 5, 5)
         yy, xx = torch.meshgrid(torch.arange(48.0), torch.arange(48.0), indexing="ij")
         ele = 250.0 * torch.exp(-(((xx - 24) ** 2 + (yy - 24) ** 2) / (2 * 5.0**2)))
-        z0 = torch.full((48, 48), 0.1)
+        return u_lr, v_lr, ele
+
+    def _run(self, net):
+        from vernier.physics.prior import WindPriorConfig, compute_wind_prior
+
+        cfg = WindPriorConfig(proj3d_layers=4, proj3d_iters=250, alpha_source="learned", alpha_net=net)
         meta = {
             "lat": torch.tensor([[[[38.0]]]]),
             "lon": torch.tensor([[[[-120.0]]]]),
             "doy": torch.tensor([[[[172.0]]]]),
             "hour": torch.tensor([[[[20.0]]]]),
         }
-        return compute_wind_prior(
-            u_lr, v_lr, ele, z0, torch.zeros(48, 48), z0, hw=(48, 48), dx=100.0, cfg=cfg, meta=meta
-        )
+        return compute_wind_prior(*self._inputs(), hw=(48, 48), dx=100.0, cfg=cfg, meta=meta)
 
     def test_constant_init_matches_fixed_alpha(self):
         """alpha_source='learned' at constant init == alpha_source='fixed' with the
-        same scalar (stab_alpha_k off) — enabling the net is behavior-preserving."""
+        same scalar — enabling the net is behavior-preserving."""
         from vernier.physics.prior import WindPriorConfig, compute_wind_prior
 
         u_l, v_l = self._run(AlphaNet(init_alpha=0.6729))
-        cfg = WindPriorConfig(
-            projection="mesh", proj3d_layers=4, proj3d_iters=250, jh_enabled=False, proj3d_alpha=0.6729
-        )
-        u_lr = torch.full((1, 1, 1, 5, 5), 3.0)
-        v_lr = torch.zeros(1, 1, 1, 5, 5)
-        yy, xx = torch.meshgrid(torch.arange(48.0), torch.arange(48.0), indexing="ij")
-        ele = 250.0 * torch.exp(-(((xx - 24) ** 2 + (yy - 24) ** 2) / (2 * 5.0**2)))
-        z0 = torch.full((48, 48), 0.1)
-        u_f, v_f = compute_wind_prior(u_lr, v_lr, ele, z0, torch.zeros(48, 48), z0, hw=(48, 48), dx=100.0, cfg=cfg)
+        cfg = WindPriorConfig(proj3d_layers=4, proj3d_iters=250, proj3d_alpha=0.6729)
+        u_f, v_f = compute_wind_prior(*self._inputs(), hw=(48, 48), dx=100.0, cfg=cfg)
         assert torch.allclose(u_l, u_f, atol=1e-5) and torch.allclose(v_l, v_f, atol=1e-5)
 
     def test_gradients_reach_net_parameters(self):
@@ -126,6 +113,17 @@ class TestMeshIntegration:
         from vernier.physics.prior import WindPriorConfig
 
         with pytest.raises(ValueError, match="alpha_net"):
-            WindPriorConfig(projection="mesh", proj3d_layers=4, alpha_source="learned")
-        with pytest.raises(ValueError, match="mesh"):
-            WindPriorConfig(projection="layers", alpha_source="learned", alpha_net=AlphaNet())
+            WindPriorConfig(proj3d_layers=4, alpha_source="learned")
+
+
+def test_released_weights_load_strictly():
+    """The released AlphaNet state dict loads with strict key matching into the five-input layout."""
+    import pathlib
+
+    path = pathlib.Path(__file__).resolve().parents[2] / "configs" / "prior_catalog" / "wind"
+    (weights,) = sorted(path.glob("alpha_net_*.pt"))
+    sd = torch.load(weights, map_location="cpu", weights_only=True)
+    assert sorted(sd) == ["net.0.bias", "net.0.weight", "net.2.bias", "net.2.weight", "net.4.bias", "net.4.weight"]
+    net = AlphaNet(hidden=int(sd["net.0.weight"].shape[0]))
+    net.load_state_dict(sd, strict=True)
+    assert sd["net.0.weight"].shape[1] == len(FEATURES) == 5

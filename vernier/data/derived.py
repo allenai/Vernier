@@ -11,11 +11,10 @@ Two 10 m wind quantities derived from ``u10``/``v10``:
 
 - ``wind_speed``     = ``sqrt(u10² + v10²)`` (m/s)
 - ``wind_direction`` = meteorological "direction from", ``[0, 360)`` degrees:
-  ``(270 - degrees(arctan2(v10, u10))) % 360`` (see ``wiki/data/observations.md``).
+  ``(270 - degrees(arctan2(v10, u10))) % 360``.
 
 ``wind_speed_tent`` / ``wind_direction_tent`` are the same two functions over the
-tent-weighted station companions ``u10_tent`` / ``v10_tent`` (``madis-isd-v2``
-hourly parquets; see ``TENT_COLS`` in ``vernier/data/build_stn_index.py``) — a tent
+tent-weighted station companions ``u10_tent`` / ``v10_tent`` — a tent
 variant is just a registry entry with tent deps, nothing else changes.
 
 Three terrain components — the **upward unit surface normal** ``(east, north, up)``
@@ -30,7 +29,7 @@ only multiplied by ``sin(slope)``, so flat / undefined cells (``aspect`` sentine
 ``-1`` or NaN) collapse smoothly to ``(0, 0, 1)`` instead of putting a spurious spike
 on the direction circle. All three are bounded in ``[-1, 1]`` (``normal_up`` in
 ``(0, 1]``) and form a unit vector, so they need no normalization. ``aspect`` is the
-**downslope** azimuth CW from north (as written by ``process_glo_to_zarr.py``), which
+**downslope** azimuth CW from north, which
 makes ``(normal_e, normal_n)`` equal to the horizontal part of the upward normal
 ``-∇z / |(-∇z, 1)|``. Deriving from ``slope``/``aspect`` (rather than re-taking the
 elevation gradient) keeps this pointwise — resolution-free and immune to crop-edge
@@ -38,8 +37,8 @@ gradient error — and numerically equal to the persisted gradient-based normals
 
 Frame: the stored ``aspect`` is CW from GRID north (computed on the LCC grid), so ``normal_e``/
 ``normal_n`` are grid-axis. ``normal_e_earth``/``normal_n_earth`` use ``aspect_earth`` (CW from TRUE
-north, scripts/add_earth_aspect.py) and are east/north components — the frame that matches
-``hrrr_wind_frame: earth`` (``terrain_frame``, wiki/data/wind_frame.md).
+north) and are east/north components — the frame that matches
+``hrrr_wind_frame: earth`` (``terrain_frame``).
 
 Wind ops propagate NaN; the terrain normals map sentinel/NaN to ``(0, 0, 1)``. To add a
 derived var, add one entry to :data:`DERIVED_VARS` — nothing else changes.
@@ -136,11 +135,11 @@ def _wind_speed_torch(u: torch.Tensor, v: torch.Tensor) -> torch.Tensor:
 
 
 def _wind_direction(u: np.ndarray, v: np.ndarray) -> np.ndarray:
-    # Meteorological "direction from", [0, 360) degrees (wiki/data/observations.md).
+    # Meteorological "direction from", [0, 360) degrees.
     return (270.0 - np.degrees(np.arctan2(v, u))) % 360.0
 
 
-# Aspect sentinel written by process_glo_to_zarr.py for flat (slope ~ 0) cells.
+# Aspect sentinel of flat (slope ~ 0) cells.
 _ASPECT_FLAT_SENTINEL = -1.0
 
 
@@ -176,29 +175,6 @@ def _normal_up(slope_deg: np.ndarray, aspect_deg: np.ndarray) -> np.ndarray:
     return _surface_normal(slope_deg, aspect_deg)[2]
 
 
-# --- model-visible roughness (the `rough` conditioning stream, phys_* masters) ---
-# The physics reads RAW z0/d/z0_coarse in metres off the un-normalized `roughness` child.
-# The MODEL wants the same information on the scale the log-profile physics actually lives
-# on, and bounded enough to need no stats entry — so all three are log lengths. Deriving
-# them (rather than shipping the raw vars twice) also keeps the raw names free for the
-# physics child reading the SAME store: _check_disjoint_source_vars is name-level, so a
-# derived overlap is allowed where a literal repeat is rejected.
-
-
-def _log_z0(z0: np.ndarray) -> np.ndarray:
-    # ~[-9.2, 0] for z0 in [1e-4, 1] m. The clamp guards water/ice zeros.
-    return np.log(np.clip(z0, 1e-4, None))
-
-
-def _log_z0_coarse(z0_coarse: np.ndarray) -> np.ndarray:
-    return np.log(np.clip(z0_coarse, 1e-4, None))
-
-
-def _log1p_d(d: np.ndarray) -> np.ndarray:
-    # log(1 + displacement height [m]) — ~[0, 3.5] up to tall canopy, same log family.
-    return np.log1p(np.clip(d, 0.0, None))
-
-
 DERIVED_VARS: dict[str, DerivedVar] = {
     "wind_speed": DerivedVar(("u10", "v10"), _wind_speed, _wind_speed_torch),
     "wind_direction": DerivedVar(("u10", "v10"), _wind_direction),
@@ -207,14 +183,11 @@ DERIVED_VARS: dict[str, DerivedVar] = {
     "normal_e": DerivedVar(("slope", "aspect"), _normal_e),
     "normal_n": DerivedVar(("slope", "aspect"), _normal_n),
     "normal_up": DerivedVar(("slope", "aspect"), _normal_up),
-    # EARTH-axis components (east / north of TRUE north) from the store's `aspect_earth`
-    # (scripts/add_earth_aspect.py). `normal_e`/`normal_n` above are GRID-axis (the stored `aspect` is
+    # EARTH-axis components (east / north of TRUE north) from the store's `aspect_earth`.
+    # `normal_e`/`normal_n` above are GRID-axis (the stored `aspect` is
     # CW from grid north). Under terrain_frame: earth the loader refuses the grid pair.
     "normal_e_earth": DerivedVar(("slope", "aspect_earth"), _normal_e),
     "normal_n_earth": DerivedVar(("slope", "aspect_earth"), _normal_n),
-    "log_z0": DerivedVar(("z0",), _log_z0),
-    "log_z0_coarse": DerivedVar(("z0_coarse",), _log_z0_coarse),
-    "log1p_d": DerivedVar(("d",), _log1p_d),
 }
 
 

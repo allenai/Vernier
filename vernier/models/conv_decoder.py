@@ -1,6 +1,6 @@
-"""Main's convolutional token decoder, shared by deterministic and ensemble models.
+"""Convolutional token decoder (``conv_decoder.head: conv``), shared by deterministic and ensemble models.
 
-FGN additionally supports nonzero output initialization so initial members can differ.
+``zero_init_output=False`` gives a nonzero output initialization, so initial ensemble members can differ.
 """
 
 from __future__ import annotations

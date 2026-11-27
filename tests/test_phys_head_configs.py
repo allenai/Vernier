@@ -40,14 +40,10 @@ def _fake_prior_spec(px: int = PX, hrrr_px: int = HRRR_PX, solver: str = "mass")
     """The subset of build_prior_spec's output the recipe reads, with unit stats so the
     de-normalized physical fields are exactly the tensors we hand in."""
     cfg = WindPriorConfig(
-        projection="mesh",
-        jh_enabled=False,
         proj3d_layers=4,
         proj3d_iters=25,
         proj3d_tol=1e-4,
-        h_b=219.7,
         H0=3544.0,
-        rough_gamma=0.9334,
         proj3d_alpha=0.2983,
         **solver_knobs(solver),
     )
@@ -609,23 +605,3 @@ GEOMETRY_KEYS = ("target_res_px", "hrrr_res_px", "half_width_m", "batch_size", "
 
 def _geom(flat: dict) -> tuple:
     return tuple(flat[k] for k in GEOMETRY_KEYS)
-
-
-# ---------------------------------------------------------------------------
-# roughness-free prior (owner 2026-11-24: the materialized release ships no roughness)
-# ---------------------------------------------------------------------------
-
-
-def test_uses_roughness_flags_every_roughness_consumer():
-    """WindPriorConfig.uses_roughness: off only for a python-float rough_gamma == 0 with vegetation shear, the MO
-    column and momentum drag off (the released models' priors)."""
-    import dataclasses
-
-    base = dataclasses.replace(_fake_prior_spec()["cfg"], rough_gamma=0.0)
-    assert not base.uses_roughness()
-    assert dataclasses.replace(base, rough_gamma=0.9334).uses_roughness()
-    assert dataclasses.replace(base, rough_gamma=torch.tensor(0.0)).uses_roughness()  # calibration keeps it live
-    assert dataclasses.replace(base, veg_shear_c=0.1).uses_roughness()
-    assert dataclasses.replace(base, momentum_drag=1.0).uses_roughness()
-    assert dataclasses.replace(base, mo_init=True).uses_roughness()
-

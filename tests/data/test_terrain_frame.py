@@ -3,8 +3,6 @@ normals, and the loader's terrain_frame check against hrrr_wind_frame."""
 
 from __future__ import annotations
 
-import subprocess
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -94,7 +92,7 @@ def test_terrain_frame_check():
         check_terrain_frame(earth, "earth", "grid")
     with pytest.raises(ValueError, match="grid-frame"):
         check_terrain_frame(grid, "earth", "earth")
-    with pytest.raises(ValueError, match="add_earth_aspect"):
+    with pytest.raises(ValueError, match="needs `aspect_earth`"):
         check_terrain_frame({"t": _Child(["normal_e_earth"], _ds(aspect_earth=False))}, "earth", "earth")
     with pytest.raises(ValueError, match="tagged"):
         check_terrain_frame({"t": _Child(["normal_e_earth"], _ds(tag_earth=None))}, "earth", "earth")

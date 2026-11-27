@@ -30,7 +30,6 @@ def test_forecast_mean_skill_matches_masked_reference_and_unequal_batch_pooling(
     kwargs = dict(
         nfe=1,
         var_names=variables,
-        image_metrics=False,
         regression=kind == "fgn",
         crps_members=4,
         target_abs_stats_name="hrrr_an",
@@ -124,7 +123,6 @@ def test_ensemble_mean_bias_is_signed_and_count_pooled(monkeypatch, sign):
     kwargs: dict[str, Any] = dict(
         nfe=1,
         var_names=variables,
-        image_metrics=False,
         regression=True,
         crps_members=4,
         target_abs_stats_name="hrrr_an",

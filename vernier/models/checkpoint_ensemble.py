@@ -2,7 +2,7 @@
 
 C checkpoints of ONE architecture (two seeds, two steps, ...) generate one K-member ensemble: the members split
 into C contiguous blocks of K/C and block c comes from checkpoint c. Every member keeps its GLOBAL index, so it
-receives exactly the latent ``z`` and the indexed dropout / decoder-mask seeds it draws in a single-checkpoint
+receives exactly the latent ``z`` and the indexed dropout seeds it draws in a single-checkpoint
 K-member ensemble: C copies of one checkpoint reproduce that ensemble member for member.
 """
 
@@ -69,19 +69,14 @@ class CheckpointEnsemble(nn.Module):
         members = int(data_inputs.pop("num_members", 1))
         per = member_block_size(members, len(self.models))
         z = data_inputs.pop("z", None)
-        pyramid_context = data_inputs.pop("pyramid_context", None)
         if z is not None and z.shape[0] != members:
             raise ValueError(f"z carries {z.shape[0]} members, expected num_members={members}")
-        if pyramid_context is not None and pyramid_context.seeds.shape[0] != members:
-            raise ValueError("pyramid_context must match num_members")
         outputs = []
         for c, model in enumerate(self.models):
             start = c * per
             block_inputs = dict(data_inputs, num_members=per)
             if z is not None:
                 block_inputs["z"] = z[start : start + per]
-            if pyramid_context is not None:
-                block_inputs["pyramid_context"] = pyramid_context.member_block(start, per)
             context = None if dropout_context is None else dropout_context.member_block(start, per)
             outputs.append(model(xt, t, metadata, token_masks, dropout_context=context, **block_inputs))
         if isinstance(outputs[0], list):

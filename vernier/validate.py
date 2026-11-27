@@ -71,11 +71,9 @@ from vernier.ddp import (
 )
 from vernier.derived_metrics import twcrps_thresholds_from_cfg
 from vernier.fgn_mode import (
-    apply_deterministic_fgn,
     distributional,
     model_ensemble_enabled,
     single_forward,
-    validation_log_payload,
 )
 from vernier.metrics import merge_rank_histogram_counts, rank_histogram_mcb, render_rank_histogram
 from vernier.models.checkpoint_ensemble import CheckpointEnsemble, ensemble_shadow, member_block_size
@@ -87,13 +85,9 @@ from vernier.train import (
     build_eval_loader,
     build_landcover_strat,
     build_loss_weighting,
-    build_mean_spec,
-    build_normals_spec,
     build_phys_head_spec,
     build_prior_spec,
-    build_sims_spec,
     build_terrain_strat,
-    build_trainprox_strat,
     ema_weights,
     ensure_landcover_child,
     eval_sample_metrics,
@@ -337,14 +331,8 @@ def _sample_validation(
     rank: int,
     world_size: int,
     distribute_val: bool,
-    lpips_fn,
     val_var_names,
-    normals_spec,
-    sims_spec,
     wandb_run,
-    an_baseline_key: str | None = None,
-    mean_spec: dict | None = None,
-    mu_spec: dict | None = None,
     prior_spec: dict | None = None,
     ph_spec: dict | None = None,
     loss_mult: dict | None = None,
@@ -395,17 +383,6 @@ def _sample_validation(
         _wdd = OmegaConf.to_container(wd_cfg, resolve=True) if wd_cfg is not None else {}
         wdd: dict = _wdd if isinstance(_wdd, dict) else {}
         wind_dir = {"enabled": True, "min_speed": float(wdd.get("min_speed", DIR_MIN_OBS_SPEED))}
-    # Thermo (t2m / td) stratified metrics (val_thermo/*): same switches as wind_strat.
-    ts_cfg = val_cfg.get("thermo_strat", None)
-    thermo_strat = None
-    if ts_cfg is not None and bool(ts_cfg.get("enabled", False)):
-        _tsd = OmegaConf.to_container(ts_cfg, resolve=True) if ts_cfg is not None else {}
-        tsd: dict = _tsd if isinstance(_tsd, dict) else {}
-        thermo_strat = {
-            "enabled": True,
-            "axes": tuple(tsd["axes"] if "axes" in tsd else ("bg", "obs")),
-            "min_count": float(tsd.get("min_count", 0.0)),
-        }
     # Terrain (elevation-anomaly) stratified metrics (val_terrain/dh/*): OFF unless
     # `val.terrain_strat.enabled=true`; auto-noop without a terrain child (build_terrain_strat).
     tr_cfg = val_cfg.get("terrain_strat", None)
@@ -420,38 +397,11 @@ def _sample_validation(
         landcover_strat = build_landcover_strat(
             cfg, float(lc_cfg.get("min_count", 0.0)), radius_px=int(lc_cfg.get("radius_px", 5))
         )
-    # Distance-to-train stratified metrics (val_trainprox/{dist,reach}/*): OFF unless
-    # `val.trainprox_strat.enabled=true`. Spatial splits only; None on synthetic paths.
-    tp_cfg = val_cfg.get("trainprox_strat", None)
-    trainprox_strat = None
-    if tp_cfg is not None and bool(tp_cfg.get("enabled", False)):
-        trainprox_strat = build_trainprox_strat(cfg, float(tp_cfg.get("min_count", 0.0)))
-        if trainprox_strat is not None and is_main(rank):
-            print(
-                f"[validate] trainprox strata over {trainprox_strat['n_eval']} {cfg.get('eval_split', 'val')} stations"
-            )
-    # Prior-only scoring (`val.score_prior=full|lowpass`): the physics prior replaces the model's
-    # prediction everywhere (see eval_sample_metrics). A rescore-only diagnostic.
+    # Prior-only scoring (`val.score_prior=full`): the physics prior replaces the model's prediction
+    # everywhere (see eval_sample_metrics). A rescore-only option.
     score_prior = val_cfg.get("score_prior") or None
-    if score_prior not in (None, "full", "lowpass"):
-        raise ValueError(f"val.score_prior={score_prior!r}: expected full or lowpass")
-    # Blob diagnostics (`val.diag={out: <path.pt>, batches: N, impulse: true, internals: false}`):
-    # dump the raw correction + prior for the first N val batches (and the decoder's one-token
-    # impulse response) to `out`; pair with val.crop_offset_px for translation tests.
-    # `internals: true` also dumps the covariate decoder's terms (C, A·φ, G, φ, ...) per batch.
-    # A rescore-only diagnostic.
-    diag_cfg = val_cfg.get("diag", None)
-    if diag_cfg and not diag_cfg.get("out"):
-        raise ValueError("val.diag needs val.diag.out (the dump path)")
-    diag = (
-        {
-            "batches": int(diag_cfg.get("batches", 8)),
-            "impulse": bool(diag_cfg.get("impulse", True)),
-            "internals": bool(diag_cfg.get("internals", False)),
-        }
-        if diag_cfg
-        else None
-    )
+    if score_prior not in (None, "full"):
+        raise ValueError(f"val.score_prior={score_prior!r}: expected full")
     fixed = resolve_regions(cfg)["train"] is not None
     smp_cap = None
     if not fixed:
@@ -493,8 +443,6 @@ def _sample_validation(
                 nfe=val_cfg.get("nfe", 100),
                 max_batches=smp_cap,
                 var_names=val_var_names,
-                lpips_fn=lpips_fn,
-                image_metrics=val_cfg.get("image_metrics", True),
                 target_mode=cfg.get("target_mode", "absolute"),
                 residual_mode=cfg.get("residual_mode", "nearest"),
                 residual_stats_name=cfg.get("residual_stats_name", "stations_residual"),
@@ -508,19 +456,13 @@ def _sample_validation(
                 member_batch=int(val_cfg.get("member_batch", 0)),
                 score_members=score_members,
                 prediction_provider=prediction_provider,
-                normals_spec=normals_spec,
-                sims_spec=sims_spec,
                 prior_spec=prior_spec,
                 ph_spec=ph_spec,
-                ms_ssim_levels=(int(val_cfg["ms_ssim_levels"]) if val_cfg.get("ms_ssim_levels") is not None else None),
                 regression=regression,
                 twae_thresholds=twae_thresholds,
                 lead_time=lead_time,
-                an_baseline_key=an_baseline_key,
                 struct_bands=struct_bands,
                 struct_res_m=struct_res_m,
-                mean_spec=mean_spec,
-                mu_spec=mu_spec,
                 station_subset=(station_subset if emit_stations else None),
                 loss_mult=loss_mult,
                 chan_w=chan_w,
@@ -529,15 +471,11 @@ def _sample_validation(
                 # valid station cases are required inside eval_sample_metrics.
                 energy_cfg=cfg if (distributional(cfg) or int(val_cfg.get("external_members", 0) or 0) >= 2) else None,
                 wind_strat=wind_strat,
-                thermo_strat=thermo_strat,
                 terrain_strat=terrain_strat,
                 landcover_strat=landcover_strat,
-                trainprox_strat=trainprox_strat,
                 exact_bg=bool(val_cfg.get("exact_bg", False)) or bool(cfg.get("hrrr_registered", False)),
                 prior_exact_bg=bool(cfg.get("hrrr_registered", False)),
-                band_skill=bool(val_cfg.get("band_skill", False)),
                 coarsen_m=float(val_cfg.get("coarsen_m", 0.0) or 0.0),
-                struct_strata=bool(val_cfg.get("struct_strata", False)),
                 struct_members=bool(val_cfg.get("struct_members", False)),
                 energy_phys=bool(val_cfg.get("energy_phys", False)),
                 imprint=bool(val_cfg.get("imprint2", True)),
@@ -569,23 +507,7 @@ def _sample_validation(
                 ),
                 wind_dir=wind_dir,
                 score_prior=score_prior,
-                diag=diag,
             )
-            if diag is not None and is_main(rank):
-                dpath = Path(str(diag_cfg.get("out")))
-                dpath.parent.mkdir(parents=True, exist_ok=True)
-                torch.save(
-                    {
-                        "out": diag.get("out", []),
-                        "impulse": diag.get("impulse_out"),
-                        "crop_offset_px": list(val_cfg.get("crop_offset_px") or (0, 0)),
-                        "vars": list(val_var_names or []),
-                        "run_dir": str(cfg.get("run_dir", "")),
-                    },
-                    dpath,
-                )
-                n_dump = len(cast("list", diag.get("out", [])))
-                print(f"[validate] diag dump -> {dpath} ({n_dump} batches)", flush=True)
             viz_n = int(val_cfg.get("viz_samples", 0))
             from vernier.data.release.reader import release_cfg
 
@@ -615,8 +537,6 @@ def _sample_validation(
                     station_px=int(val_cfg.get("viz_station_px", 3)),
                     rapsd=bool(val_cfg.get("rapsd", True)),
                     regression=regression,
-                    mean_spec=mean_spec,
-                    mu_spec=mu_spec,
                     prior_spec=prior_spec,
                     ph_spec=ph_spec,
                     ensemble_members=max(1, int(val_cfg.get("crps_members", 0) or 0)),
@@ -788,7 +708,7 @@ def _log_validation(wandb_run, cfg: DictConfig, payload: dict[str, Any], step: i
     if OmegaConf.select(cfg, "val.rescore"):
         log_step = max(step, int(wandb_run.step))
         payload = {**payload, "rescore/checkpoint_step": step}
-    wandb_run.log(validation_log_payload(cfg, payload), step=log_step)
+    wandb_run.log(payload, step=log_step)
 
 
 def _wandb_media(fig, *, caption: str | None = None):
@@ -1002,7 +922,6 @@ def ensemble_member_cfg(run_dir: Path, cfg: DictConfig, ckpt: Path) -> DictConfi
 
 
 def run(run_dir: Path, cfg: DictConfig) -> None:
-    apply_deterministic_fgn(cfg)
     from vernier.twae import twae_from_cfg
 
     if not distributional(cfg) and OmegaConf.select(cfg, "val.rescore"):
@@ -1032,14 +951,9 @@ def run(run_dir: Path, cfg: DictConfig) -> None:
 
     # --- model + EMA (no compile / no DDP wrapper; metrics use the raw model and
     # combine results via all_gather_object) ---
-    # Same extra modules as the trainer (train.py attaches before DDP / EMA), so a checkpoint
-    # carrying lst_head.* weights loads strictly and the EMA shadows them.
-    from vernier.lst_head import attach_lst_head
-
     def _new_model(mcfg: DictConfig | None = None) -> torch.nn.Module:
         mcfg = cfg if mcfg is None else mcfg
         built = instantiate(mcfg.model).to(device)
-        attach_lst_head(mcfg, built, device)
         _cond_up = str(mcfg.get("cond_upsample_mode", mcfg.get("residual_mode", "nearest")))
         if hasattr(built, "cond_upsample_mode") and built.cond_upsample_mode != _cond_up:
             built.cond_upsample_mode = _cond_up
@@ -1065,8 +979,6 @@ def run(run_dir: Path, cfg: DictConfig) -> None:
         ens_extra.append((_m, EMA(_m, decay=ema_decay)))
 
     # --- fixed, index-addressed eval loader (same as the trainer's) ---
-    an_key = None  # no HRRR-analysis baseline: the analysis is not an input of training or scoring
-    an_extra: tuple[str, ...] = ()
     eval_loader = None
     # Prior-only dataset children (roughness + dtemp/coastal/landcover extras). Derived by
     # the shared train.py helper so the hrrr_thermo gate can NEVER drift from build_prior_spec's
@@ -1083,7 +995,7 @@ def run(run_dir: Path, cfg: DictConfig) -> None:
             rank=rank,
             world_size=world_size,
             distribute_val=distribute_val,
-            extra_keys=tuple(an_extra) + _prior_extra,
+            extra_keys=_prior_extra,
             extra_meta_keys=_prior_meta,
         )
         if keep_roi := OmegaConf.select(cfg, "val.keep_roi"):
@@ -1105,53 +1017,17 @@ def run(run_dir: Path, cfg: DictConfig) -> None:
     # --- metric helpers + shared specs ---
     val_cfg = cfg.get("val", {})
     val_var_names = list(val_cfg.get("var_names")) if val_cfg.get("var_names") else None
-    # LPIPS removed from the eval metric set (2026-07-22 cleanup) — never consulted
-    # now that the primary-target image metrics are gone and sims keeps ms_ssim only.
-    lpips_fn = None
     lw, noise, stream_vars, _loss_mult, _chan_w = build_loss_weighting(cfg, raw_model, device, verbose=is_main(rank))
-    normals_spec = build_normals_spec(cfg, raw_model, lw, stream_vars, noise, device, verbose=is_main(rank))
-    sims_spec = build_sims_spec(cfg, raw_model, lw, stream_vars, noise, device, verbose=is_main(rank))
     prior_spec = build_prior_spec(cfg, raw_model, stream_vars, noise, device, verbose=is_main(rank))
     # deterministic wind physics head — the SAME spec (and therefore the same
     # predictor) the trainer built, rebuilt here from the saved cfg.
     ph_spec = build_phys_head_spec(cfg, prior_spec, raw_model, verbose=is_main(rank))
-    mean_spec = build_mean_spec(cfg, raw_model, stream_vars, verbose=is_main(rank))
-    # mean_residual, frozen-μ flavor: cfg carries mu_ckpt (mutually exclusive with
-    # joint_mean — validated in load_cfg); None otherwise.
-    from vernier.mean_residual import build_mu_spec
-
-    mu_spec = build_mu_spec(cfg, raw_model, device, verbose=is_main(rank)) if participate else None
-    if external:  # the stand-in is the whole prediction: no prior / physics head / mean heads around it
-        prior_spec = ph_spec = mean_spec = mu_spec = None
-        normals_spec = sims_spec = None
+    if external:  # the stand-in is the whole prediction: no prior or physics head around it
+        prior_spec = ph_spec = None
     # val.searchlight (vernier.inference.searchlight_tiles): every kept draw is inferred as the CENTRE of a larger
     # Searchlight domain and its centre crop is scored by the unchanged pass below (a prediction_provider).
-    searchlight = None
     if bool(OmegaConf.select(cfg, "val.searchlight.enabled", default=False)):
         raise NotImplementedError("val.searchlight: Searchlight inference is not part of this package yet")
-    if False:  # the Searchlight rescore mode, re-enabled with vernier.inference
-        if not OmegaConf.select(cfg, "val.rescore") or external:
-            raise ValueError(
-                "val.searchlight is a checkpoint rescore mode (val.rescore=<ckpt> [+ val.rescore_ensemble], no external)"
-            )
-        if int(cfg.val.get("viz_samples", 0) or 0) > 0:
-            if is_main(rank):
-                print("[validate] val.searchlight: viz samples render the native tile prediction; val.viz_samples -> 0")
-            OmegaConf.update(cfg, "val.viz_samples", 0)
-        if participate:
-            from vernier.inference.searchlight_tiles import TileSearchlight
-
-            searchlight = TileSearchlight(
-                cfg,
-                raw_model,
-                ph_spec,
-                device,
-                extra_keys=tuple(an_extra) + _prior_extra,
-                extra_meta_keys=_prior_meta,
-                verbose=is_main(rank),
-            )
-            assert eval_loader is not None
-            searchlight.attach(eval_loader.dataset)
 
     # --- ONE-SHOT RESCORE (2026-09-24): `val.rescore=<ckpt>` (a file name in run_dir, e.g.
     # final.pt / best.pt / ckpt_0003000.pt) scores that ONE checkpoint with the CURRENT
@@ -1298,7 +1174,7 @@ def run(run_dir: Path, cfg: DictConfig) -> None:
                     rank=rank,
                     world_size=world_size,
                     distribute_val=distribute_val,
-                    extra_keys=tuple(an_extra) + _prior_extra,
+                    extra_keys=_prior_extra,
                     extra_meta_keys=_prior_meta,
                 )
                 load_ckpt(ckpt_path, raw_model, ema, None, device)
@@ -1313,14 +1189,8 @@ def run(run_dir: Path, cfg: DictConfig) -> None:
                     rank=rank,
                     world_size=world_size,
                     distribute_val=distribute_val,
-                    lpips_fn=lpips_fn,
                     val_var_names=val_var_names,
-                    normals_spec=normals_spec,
-                    sims_spec=sims_spec,
                     wandb_run=wandb_run,
-                    an_baseline_key=an_key,
-                    mean_spec=mean_spec,
-                    mu_spec=mu_spec,
                     prior_spec=prior_spec,
                     ph_spec=ph_spec,
                     loss_mult=_loss_mult,
@@ -1382,8 +1252,6 @@ def run(run_dir: Path, cfg: DictConfig) -> None:
                 for (_m, _e), _p in zip(ens_extra, ens_paths[1:], strict=True):
                     ens_steps.append(int(load_ckpt(_p, _m, _e, None, device)[0]))
                 eval_model = CheckpointEnsemble([raw_model, *(_m for _m, _ in ens_extra)])
-                if searchlight is not None:  # one Searchlight domain model per checkpoint, same member blocks
-                    searchlight.set_ensemble(list(eval_model.models), [None, *ens_cfgs])
                 eval_ema = EMA(torch.nn.Module(), decay=ema_decay)
                 eval_ema.load_state_dict(ensemble_shadow([ema.shadow, *(_e.shadow for _, _e in ens_extra)]))
                 if is_main(rank):
@@ -1410,34 +1278,13 @@ def run(run_dir: Path, cfg: DictConfig) -> None:
                 rank=rank,
                 world_size=world_size,
                 distribute_val=distribute_val,
-                lpips_fn=lpips_fn,
                 val_var_names=val_var_names,
-                normals_spec=normals_spec,
-                sims_spec=sims_spec,
                 wandb_run=wandb_run,
-                an_baseline_key=an_key,
-                mean_spec=mean_spec,
-                mu_spec=mu_spec,
                 prior_spec=prior_spec,
                 ph_spec=ph_spec,
                 loss_mult=_loss_mult,
                 chan_w=_chan_w,
-                prediction_provider=searchlight,
             )
-            sl_summary = None
-            if searchlight is not None:
-                from vernier.inference.searchlight_tiles import merge_summaries
-
-                sl_parts: list[Any] = [None] * world_size if distribute_val else [None]
-                if distribute_val:
-                    dist.all_gather_object(sl_parts, searchlight.summary())
-                else:
-                    sl_parts = [searchlight.summary()]
-                sl_summary = merge_summaries(sl_parts)
-                if is_main(rank):
-                    print(f"[validate] searchlight summary: {json.dumps(sl_summary)}", flush=True)
-                    if wandb_run is not None:
-                        wandb_run.config.update({"searchlight": sl_summary}, allow_val_change=True)
             if is_main(rank):
                 dt = time.time() - t0
                 print(f"[validate step {step}] ({dt:.0f}s) " + " ".join(f"{k}={v:.4f}" for k, v in payload.items()))
@@ -1484,18 +1331,8 @@ def run(run_dir: Path, cfg: DictConfig) -> None:
                         _rj["rescore_ensemble"] = [str(p) for p in ens_paths]
                         _rj["rescore_ensemble_steps"] = ens_steps
                         _rj["crps_members"] = int(val_cfg.get("crps_members", 0))
-                    if sl_summary is not None:  # val.searchlight: the domain geometry + checks (payload keys unchanged)
-                        _rj["searchlight"] = sl_summary
                     _rj["payload"] = {k: float(v) for k, v in payload.items() if isinstance(v, int | float)}
                     (run_dir / f"rescore_{rescore_tag}.json").write_text(json.dumps(_rj, indent=1))
-                    if sl_summary and sl_summary.get("draws"):  # a systematic read bug must not pass as Searchlight
-                        _fb = sl_summary.get("fallback_native", 0) / sl_summary["draws"]
-                        _fb_max = float(OmegaConf.select(cfg, "val.searchlight.max_fallback_frac", default=0.01))
-                        if _fb > _fb_max:
-                            raise RuntimeError(
-                                f"val.searchlight: {_fb:.1%} of draws fell back to the native prediction (> {_fb_max:.1%}); "
-                                f"the json is written but it is NOT a Searchlight score (fallback_idx lists them)"
-                            )
                 if rescore:
                     rescore_done = True  # read-only visitor: no state, no best.pt, no pruning
                 else:

@@ -19,7 +19,6 @@ from hydra.core.global_hydra import GlobalHydra  # noqa: E402
 from hydra.utils import instantiate  # noqa: E402
 
 from vernier.data.dummy import make_dummy_station_dataset, split_batch  # noqa: E402
-from vernier.metrics import masked_sample_metrics  # noqa: E402
 from vernier.sample import euler_sample  # noqa: E402
 
 CONFIGS_DIR = os.path.join(os.path.dirname(__file__), os.pardir, "configs")
@@ -55,42 +54,6 @@ def _one_batch(model, bs: int = 2, seed: int = 0):
     return (targets[primary], metadata, cond), masks[primary]
 
 
-def test_ms_ssim_in_bundle_on_large_field_and_skipped_on_small():
-    """MS-SSIM joins the image bundle (overall + per-variable) on a field large enough
-    for its 5-scale ladder (>160px); on a small field it can't downsample that far, so
-    it's silently skipped while SSIM still computes."""
-    g = torch.Generator().manual_seed(0)
-    big = masked_sample_metrics(
-        torch.rand(1, 2, 1, 192, 192, generator=g) * 2 - 1,
-        torch.rand(1, 2, 1, 192, 192, generator=g) * 2 - 1,
-        var_names=["u10", "v10"],
-    )
-    assert {"val/ms_ssim", "val/u10/ms_ssim", "val/v10/ms_ssim"} <= set(big)
-    small = masked_sample_metrics(
-        torch.rand(1, 1, 1, 32, 32, generator=g) * 2 - 1,
-        torch.rand(1, 1, 1, 32, 32, generator=g) * 2 - 1,
-        var_names=["wind_speed"],
-    )
-    assert "val/ssim" in small and "val/ms_ssim" not in small
-
-
-def test_ms_ssim_levels_controls_minimum_field_size():
-    """`levels` (a `betas` truncation) trades scale count for the min usable field
-    size: fewer levels -> smaller fields work. 144px needs levels<=4; the 5-level
-    default is too big for it but fine at 192px."""
-    from vernier.metrics import ms_ssim
-
-    g = torch.Generator().manual_seed(1)
-    gen192, real192 = torch.rand(1, 1, 192, 192, generator=g), torch.rand(1, 1, 192, 192, generator=g)
-    gen144, real144 = torch.rand(1, 1, 144, 144, generator=g), torch.rand(1, 1, 144, 144, generator=g)
-    assert np.isfinite(ms_ssim(gen192, real192, levels=5))  # default level count fits 192px
-    with pytest.raises(Exception):
-        ms_ssim(gen144, real144, levels=5)  # too small for 5 levels
-    assert np.isfinite(ms_ssim(gen144, real144, levels=4))  # 4 levels fits 144px
-    out = masked_sample_metrics(gen144, real144, var_names=["wind_speed"], ms_ssim_levels=4)
-    assert "val/ms_ssim" in out and "val/wind_speed/ms_ssim" in out
-
-
 def test_ms_ssim_max_levels_matches_resolution_presets():
     """The auto-resolver picks exactly the level the target resolution needs:
     144px -> 4, 240px -> 5 (the ceiling — there's no standard 6th level, so nothing
@@ -117,29 +80,6 @@ def test_ms_ssim_auto_picks_right_level_for_output_size():
     assert ms_ssim(gen240, real240) == pytest.approx(ms_ssim(gen240, real240, levels=5))
     with pytest.raises(Exception):  # too small for any standard level -> raises (not a degenerate value)
         ms_ssim(torch.rand(1, 1, 32, 32), torch.rand(1, 1, 32, 32))
-
-
-def test_lpips_handles_multichannel_fields():
-    """LPIPS must accept C-channel weather fields (here 4: t2m/td/u10/v10) by
-    folding each channel to grayscale-RGB — the torchmetrics backbone otherwise
-    requires exactly 3 channels. Uses a fake net so no AlexNet download is needed."""
-    from vernier.metrics import lpips
-
-    class _FakeNet:
-        def __call__(self, a, b):
-            assert a.shape[1] == 3 and b.shape[1] == 3, f"expected 3ch after fold, got {tuple(a.shape)}"
-            return (a - b).abs().mean(dim=(1, 2, 3))  # (N,)
-
-    class _FakeLPIPS:
-        net = _FakeNet()
-
-    gen, real = torch.randn(2, 4, 6, 16, 16), torch.randn(2, 4, 6, 16, 16)
-    val = lpips(gen, real, _FakeLPIPS(), torch.device("cpu"))
-    assert val >= 0 and torch.isfinite(torch.tensor(val))
-    out = masked_sample_metrics(gen, real, var_names=VARS, lpips_fn=_FakeLPIPS(), device=torch.device("cpu"))
-    # overall + per-variable LPIPS (4 fields → val/lpips plus val/<var>/lpips each).
-    assert "val/lpips" in out and torch.isfinite(torch.tensor(out["val/lpips"]))
-    assert all(f"val/{v}/lpips" in out for v in VARS)
 
 
 def test_split_batches_even_fixed_total():
@@ -261,68 +201,6 @@ def test_masked_error_sums_requires_channel_aligned_mask():
     m = mask3[:, sidx].to(pred.dtype)
     assert cnt == float(m.sum())
     assert abs(se - float((((pred - obs) ** 2) * m).sum())) < 1e-4
-
-
-def test_sims_img_keys_remap_and_single_var_overall_drop():
-    """The full-field image compare vs the DENSE sim gets remapped into the `val_sims/`
-    group keeping ONLY ms_ssim (2026-07-22 hygiene: psnr/ssim/lpips dropped as duplicates)
-    and dropping the redundant overall for a single-variable sims target (overall ==
-    per-var), matching the pointwise rule. Fields must be >=44px for ms_ssim level 3."""
-    from vernier.train import _sims_img_keys
-
-    g = torch.Generator().manual_seed(0)
-    # Single-var (wind_speed): overall == per-var -> only the per-var ms_ssim survives.
-    p1 = torch.randn(2, 1, 1, 64, 64, generator=g)
-    r1 = torch.randn(2, 1, 1, 64, 64, generator=g)
-    out1 = _sims_img_keys(masked_sample_metrics(p1, r1, None, var_names=["wind_speed"]), pooled=False)
-    assert set(out1) == {"val_sims/wind_speed/ms_ssim"}
-
-    # Multi-var: the cross-channel overall IS kept alongside the per-variable metrics —
-    # still ms_ssim only (psnr/ssim computed in the bundle are sieved out).
-    p2 = torch.randn(2, 2, 1, 64, 64, generator=g)
-    r2 = torch.randn(2, 2, 1, 64, 64, generator=g)
-    out2 = _sims_img_keys(masked_sample_metrics(p2, r2, None, var_names=["u10", "v10"]), pooled=True)
-    assert set(out2) == {"val_sims/ms_ssim", "val_sims/u10/ms_ssim", "val_sims/v10/ms_ssim"}
-
-
-def test_mean_residual_sims_img_metrics_gated_by_full_coverage():
-    """The mean_residual phys-only sims branch (eval_sample_metrics) computes
-    PSNR/SSIM/MS-SSIM/LPIPS vs the dense WindNinja field ONLY on samples the
-    availability mask marks fully covered — sample_metrics is dense/mask-blind
-    (no masking mechanism), so a partially-NaN-filled reference would otherwise
-    corrupt every perceptual metric with the zero-filled gap. This drives the
-    EXACT computation eval_sample_metrics' new block runs (normalize_like ->
-    masked_sample_metrics -> _sims_img_keys), at a field size (>= 64px) large
-    enough for ms_ssim to actually fire."""
-    from vernier.data.transforms import normalize_like
-    from vernier.train import _IMG_METRIC_MIN_PX, _sims_img_keys
-
-    torch.manual_seed(0)
-    svars = ["u10", "v10"]
-    B, H, W = 4, 64, 64
-    assert H >= _IMG_METRIC_MIN_PX
-    mdl_p = torch.randn(B, 2, 1, H, W) * 3 + 280.0
-    ref_p = mdl_p + torch.randn(B, 2, 1, H, W) * 0.5  # correlated -> non-trivial ssim/ms_ssim
-    av = torch.ones(B, 1, 1, H, W, dtype=torch.bool)
-    av[0] = False  # sample 0: fully unavailable
-    av[1, 0, 0, : H // 2] = False  # sample 1: PARTIALLY unavailable
-
-    full = av.float().mean(dim=(1, 2, 3, 4)) >= 0.999
-    assert full.tolist() == [False, False, True, True]  # only 2/3 pass the gate
-
-    mdl_e = normalize_like(mdl_p[full], "stations", svars, dim=1)
-    ref_e = normalize_like(ref_p[full], "stations", svars, dim=1)
-    simg = masked_sample_metrics(mdl_e, ref_e, None, var_names=svars, image_metrics=True)
-    out = _sims_img_keys(simg, pooled=True)
-    assert "val_sims/ms_ssim" in out and "val_sims/u10/ms_ssim" in out and "val_sims/v10/ms_ssim" in out
-    for v in out.values():
-        assert v == v  # finite (not NaN) — the partial/empty samples never entered the batch
-
-    # No sample fully covered -> the gate must skip the block entirely (no crash, no keys).
-    av_none = av.clone()
-    av_none[2:] = False
-    full_none = av_none.float().mean(dim=(1, 2, 3, 4)) >= 0.999
-    assert not bool(full_none.any())
 
 
 def test_flow_loss_from_stats_sums_per_stream_losses():

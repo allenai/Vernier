@@ -110,31 +110,6 @@ def euler_sample(
     return states["x"] if single else states
 
 
-@torch.no_grad()
-def mean_predict(
-    model,
-    x0: torch.Tensor | dict[str, torch.Tensor],
-    *,
-    metadata: dict | None = None,
-    cond_streams: dict | None = None,
-) -> torch.Tensor:
-    """Deterministic product of a JOINT mean-corrector model: one forward at t=0
-    with the Gaussian seed as xt (content irrelevant — the clean mean head is
-    provably xt/t-invariant under noise_isolation). Returns the mean head's Δ̂
-    (analysis − forecast, in its own z-space); compose the physical product via
-    ``transforms.mean_correct`` + upsampling. Seed-independent by construction."""
-    states: dict[str, torch.Tensor] = {"x": x0} if isinstance(x0, torch.Tensor) else dict(x0)
-    keys = list(states)
-    ref = states[keys[0]]
-    t = torch.zeros(ref.shape[0], device=ref.device, dtype=ref.dtype)
-    v = model(states[keys[0]], t, metadata=metadata, **{k: states[k] for k in keys[1:]}, **(cond_streams or {}))
-    vs = v if isinstance(v, list) else [v]
-    n = int(getattr(model, "n_noise_outputs", len(vs)))
-    if len(vs) <= n:
-        raise ValueError("mean_predict needs a model with a clean output head (joint_mean)")
-    return vs[n]
-
-
 def forward_noised(model, xts: dict, t, metadata, cond_streams: dict, **model_kwargs) -> list:
     """Run the model on the noised states: primary positionally, every other
     noise stream as a keyword data input. Always returns a list aligned with

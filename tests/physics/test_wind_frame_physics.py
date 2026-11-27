@@ -1,7 +1,7 @@
-"""Wind physics under ``hrrr_wind_frame: earth`` (wiki/data/wind_frame.md): the construction and
-the mass solve run on GRID-relative components, so feeding earth-relative winds with the rotation
-must be exactly equivariant — earth-mode output on R(a)·U equals R(a) · the grid-mode output on U —
-for the physics head (construct + solve) and for ``compute_wind_prior`` (incl. the veer level)."""
+"""Wind physics under ``hrrr_wind_frame: earth``: the solve runs on GRID-relative components, so
+feeding earth-relative winds with the rotation must be exactly equivariant — earth-mode output on
+R(a)·U equals R(a) · the grid-mode output on U — for the physics head (construct + solve) and for
+``compute_wind_prior``."""
 
 from __future__ import annotations
 
@@ -28,9 +28,6 @@ def _ctx(b: int = 2, seed: int = 0) -> PhysCtx:
     hill = 600.0 * torch.exp(-((xx - 22.0) ** 2 + (yy - 15.0) ** 2) / (2 * 7.0**2))
     return PhysCtx(
         elevation_m=(200.0 + hill + 50.0 * torch.rand(b, 1, H, W, generator=g)),
-        z0=0.03 + 0.3 * torch.rand(b, 1, H, W, generator=g),
-        d=torch.zeros(b, 1, H, W),
-        z0_coarse=0.05 + 0.1 * torch.rand(b, 1, H, W, generator=g),
         hw=(H, W),
         dx=100.0,
     )
@@ -43,25 +40,21 @@ def _winds(b: int = 2, h: int = 5, w: int = 5, seed: int = 1):
 
 def _head(mode: str) -> WindPhysicsHead:
     cfg = WindPriorConfig(
-        projection="mesh",
-        jh_enabled=False,
         proj3d_layers=6,
         proj3d_iters=300,
         proj3d_tol=1e-6,
-        h_b=238.0,
         H0=1350.0,
-        rough_gamma=0.992,
         proj3d_alpha=0.37,
         **solver_knobs(mode),
     )
     return WindPhysicsHead(cfg, resid_std=(1.5, 1.5), solver_mode=mode)
 
 
-@pytest.mark.parametrize("mode", ["mass", "fsmom2"])
+@pytest.mark.parametrize("mode", ["mass", "lfsmom2"])
 def test_head_is_rotation_equivariant(mode):
     head, ctx, rot = _head(mode), _ctx(), _rot()
     u_g, v_g = _winds()
-    # grid frame (legacy): the field is grid-relative throughout
+    # grid frame: the field is grid-relative throughout
     up_g, vp_g, aux_g = head.construct(u_g, v_g, ctx)
     us_g, vs_g = head.solve(up_g, vp_g, ctx, aux_g)
     # earth frame: the same wind handed over earth-relative, with the rotation
@@ -85,23 +78,19 @@ def test_head_is_rotation_equivariant(mode):
     assert (us_naive - us_e).abs().max() > 1e-2
 
 
-def test_compute_wind_prior_is_rotation_equivariant_with_veer():
+def test_compute_wind_prior_is_rotation_equivariant():
     ctx, rot = _ctx(), _rot()
-    cfg = WindPriorConfig(
-        projection="mesh", proj3d_layers=6, proj3d_iters=300, proj3d_tol=1e-6, H0=1500.0, mo_init=True, veer=True
-    )
+    cfg = WindPriorConfig(proj3d_layers=6, proj3d_iters=300, proj3d_tol=1e-6, H0=1500.0)
     u_g, v_g = _winds()
-    uu_g, vu_g = _winds(seed=7)
-    args = (ctx.elevation_m, ctx.z0, ctx.d, ctx.z0_coarse, (H, W), 100.0, cfg)
-    ug, vg = compute_wind_prior(u_g, v_g, *args, u_up=uu_g, v_up=vu_g)
+    args = (ctx.elevation_m, (H, W), 100.0, cfg)
+    ug, vg = compute_wind_prior(u_g, v_g, *args)
     u_e, v_e = rot.to_earth(u_g, v_g)
-    uu_e, vu_e = rot.to_earth(uu_g, vu_g)
-    ue, ve = compute_wind_prior(u_e, v_e, *args, u_up=uu_e, v_up=vu_e, rotation=rot)
+    ue, ve = compute_wind_prior(u_e, v_e, *args, rotation=rot)
     want_u, want_v = rot.to_earth(ug, vg)
     torch.testing.assert_close(ue, want_u, atol=1e-4, rtol=1e-4)
     torch.testing.assert_close(ve, want_v, atol=1e-4, rtol=1e-4)
-    # rotation=None is the legacy call exactly
-    u0, v0 = compute_wind_prior(u_g, v_g, *args, u_up=uu_g, v_up=vu_g, rotation=None)
+    # rotation=None is the grid-frame call exactly
+    u0, v0 = compute_wind_prior(u_g, v_g, *args, rotation=None)
     assert torch.equal(u0, ug) and torch.equal(v0, vg)
 
 
@@ -120,9 +109,7 @@ def _glue_spec(frame: str | None):
     from vernier.train import build_prior_spec
 
     cfg = _cfg()
-    cfg.prior = OmegaConf.create(
-        {"projection": "mesh", "proj3d_layers": 6, "proj3d_iters": 200, "proj3d_tol": 1e-6, "H0": 1500.0}
-    )
+    cfg.prior = OmegaConf.create({"proj3d_layers": 6, "proj3d_iters": 200, "proj3d_tol": 1e-6, "H0": 1500.0})
     if frame is not None:
         cfg.hrrr_wind_frame = frame
     return build_prior_spec(cfg, _StubModel(), {"xt": ["u10", "v10"]}, ["xt"], torch.device("cpu"))
@@ -135,7 +122,7 @@ def test_prior_residual_core_earth_frame_is_equivariant():
     assert spec_g["wind_frame"] == "grid" and spec_e["wind_frame"] == "earth"  # absent key -> grid
     b, hw = 2, 64
     g = torch.Generator().manual_seed(3)
-    batch = {"roughness": (torch.rand(b, 3, 1, hw, hw, generator=g) * 0.5 + 0.01).half(), "lon": LON.clone()}
+    batch = {"lon": LON.clone()}
     terr = torch.zeros(b, 4, 1, hw, hw)
     yy, xx = torch.meshgrid(torch.arange(float(hw)), torch.arange(float(hw)), indexing="ij")
     terr[:, 0] = (500.0 * torch.exp(-((xx - 30.0) ** 2 + (yy - 34.0) ** 2) / 128.0) - spec_g["elev_mean"]) / spec_g[

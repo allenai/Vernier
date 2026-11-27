@@ -1,4 +1,4 @@
-"""conv_decoder.terms (which terms reach the output; ("c",) = the linear + bicubic head, phys_mean_fc_4vars_s2_linear):
+"""conv_decoder.terms (which terms reach the output; ("c",) = the linear + bicubic head):
 the default sums every term, the C-only output is the C term and trains only C, and invalid term lists are refused."""
 
 from __future__ import annotations
@@ -11,15 +11,12 @@ import torch
 from vernier.models.covariate_decoder import CovariateDecoder
 
 DIM, OUT, PATCH, NH = 32, 4, 8, 3
-STATIC, PRIOR = list(range(6)), list(range(6, 10))  # statics: 2 "terrain" + 4 "embedding" channels
-EMB = [2, 3, 4, 5]  # positions of the "embedding" within the statics
+STATIC = {"terrain": [0, 1], "embedding": [2, 3, 4, 5]}  # skip channels of the two static inputs
+PRIOR = list(range(6, 10))
 
 
 def _dec(**kw: Any) -> CovariateDecoder:
-    base: dict[str, Any] = dict(
-        hidden=16, k=4, smooth_px=0.0, static_bands=1, use_gain=False, psi_prior_bands=True, psi_k=4,
-        psi_band_sigmas=(), psi_use_static=False, token_context=False, token_proj=False,
-    )  # fmt: skip
+    base: dict[str, Any] = dict(k=4, psi_k=4)
     base.update(kw)
     return CovariateDecoder(DIM, OUT, PATCH, STATIC, PRIOR, **base)
 
@@ -60,7 +57,7 @@ def test_c_only_output_is_the_c_term_and_trains_only_c():
         assert h is not None and (h.weight.grad is None or float(h.weight.grad.abs().sum()) == 0.0)
 
 
-@pytest.mark.parametrize("bad", [(), ("aphi",), ("c", "nope")])
+@pytest.mark.parametrize("bad", [(), ("aphi",), ("c", "nope"), ("c", "gpf")])
 def test_terms_refusals(bad):
     with pytest.raises(ValueError, match="terms"):
         _dec(terms=bad)

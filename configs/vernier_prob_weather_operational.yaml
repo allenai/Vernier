@@ -1,5 +1,3 @@
-# Vernier-Prob (weather-conditioned noise) on all CONUS stations. Warm start: init_weights=<vernier_det_operational run>/final.pt.
-# Data: the materialized release (release.path, or the VERNIER_RELEASE environment variable).
 release:
   path: ${oc.env:VERNIER_RELEASE,null}
   group: operational
@@ -307,9 +305,6 @@ data:
   matroshka: null
   ref_frame: ${oc.select:forecast_corrector.ref_frame,null}
   lead_hour_frame: ${oc.select:forecast_corrector.lead_hour,start}
-  zero_streams: []
-  zero_aef: false
-  aef_chunk_cache_gb: 0
 fm:
   _target_: torchcfm.conditional_flow_matching.ConditionalFlowMatcher
   sigma: 0.0
@@ -330,15 +325,10 @@ trainer:
   num_workers: 12
   prefetch_factor: 2
   grad_clip: 1.0
-  operational_metrics: false
-  operational_metrics_every: 200
-  fm_diagnostics: false
-  fm_diagnostics_every: 1
   grad_skip_factor: 10.0
   max_nonfinite_steps: 50
   amp: true
   stop_at_step: 0
-  repro_dump_steps: 0
   deterministic: false
   compile: true
   best_metric: null
@@ -389,10 +379,6 @@ val:
   energy_normalization: null
   de_residualize: true
   denormalize: false
-  image_metrics: true
-  lpips: true
-  lpips_net: alex
-  ms_ssim_levels: null
   viz_samples: 20
   viz_from_eval_set: false
   rapsd: true
@@ -421,11 +407,8 @@ val:
   zero_streams: null
   num_workers: 4
   prefetch_factor: 1
-  spawn_job: false
-  job_gpus: 8
   inline: true
   poll_interval_s: 30
-  spawn_timeout_s: 300
   lead_time:
     enabled: true
     log_scalars: false
@@ -442,12 +425,6 @@ val:
   wind_dir:
     enabled: true
     min_speed: 1.6
-  thermo_strat:
-    enabled: false
-    axes:
-    - bg
-    - obs
-    min_count: 100
   terrain_strat:
     enabled: ${val.spec_diag}
     min_count: 100
@@ -456,18 +433,11 @@ val:
     min_count: 100
     radius_px: 5
   coarsen_m: 0.0
-  trainprox_strat:
-    enabled: false
-    min_count: 100
-    network: false
-  band_skill: false
-  struct_strata: false
   struct_members: false
   energy_phys: false
   imprint2: true
   progress_dir: null
   progress_every: 20
-  interp: keys
   exact_bg: false
   rescore: null
   rescore_wandb_id: null
@@ -514,8 +484,6 @@ test:
   crps_members: ${val.crps_members}
   de_residualize: ${val.de_residualize}
   denormalize: ${val.denormalize}
-  image_metrics: ${val.image_metrics}
-  ms_ssim_levels: ${val.ms_ssim_levels}
   viz_samples: ${val.viz_samples}
   rapsd: ${val.rapsd}
   viz_frames: ${val.viz_frames}
@@ -527,7 +495,6 @@ test:
   prefetch_factor: ${val.prefetch_factor}
   lead_time: ${val.lead_time}
   wind_strat: ${val.wind_strat}
-  thermo_strat: ${val.thermo_strat}
   terrain_strat: ${val.terrain_strat}
   wind_dir: ${val.wind_dir}
 lr: 0.0002
@@ -541,7 +508,6 @@ init_weights_allow_pixel_final_modulation: false
 init_weights_attach_pixel_decoder: false
 init_weights_allow_surface_source_swap: false
 mu_ckpt: null
-mu_dim: 512
 wandb_name: null
 log_dir: ${oc.env:VERNIER_RUNS,runs}
 device: null
@@ -580,15 +546,6 @@ residual_rbf_terrain_bw: 1.0
 residual_rbf_jitter: 1.0e-06
 enforce_stations: true
 residual_stats_name: const:t2m=3,td=5,u10=2.5,v10=2.5
-joint_mean:
-  enabled: false
-  target: analysis
-  mean_grid: coarse
-  lambda_an: 1.0
-  lambda_stn_mean: 0.0
-  baseline: ema
-  refresh_every: 100
-  an_residual_stats_name: const:t2m=2,td=2.5,u10=1.5,v10=1.5
 forecast_corrector:
   window_hours: 1
   ref_frame: last
@@ -596,10 +553,6 @@ forecast_corrector:
   frame_embed: auto
   rope_anchor: centre
   lead_hour: start
-stop_logging_after: 500
-coverage_log_every: 100
-coverage_max_windows: 0
-wn_dropout: 0.0
 phys:
   weight: 0.0
   target: prior
@@ -616,17 +569,6 @@ phys:
   - 1
   - 1
   - 1
-div:
-  weight: 0.0
-  warmup_steps: 500
-  pool: 1
-  wn_ref: false
-recon_l1:
-  weight: 0.0
-  warmup_steps: 500
-normals:
-  t_power: 2
-  warmup_steps: 1000
 ws:
   weight: 0.0
   t_power: 2
@@ -644,41 +586,20 @@ derived:
   polar_eps: 0.5
   l1_direction_weight: 0
   l1_direction_speed: obs
-lead_hours: null
-forecast_coverage: auto
-lead_era_caps:
-- until: '2018-07-12'
-  max_lead: 18
-- until: '2020-12-02'
-  max_lead: 36
-- until: null
-  max_lead: 48
 hrrr_res_px: 5
 prior:
   as_mean: false
   as_mean_vars: null
-  z_out: 10.0
-  h_b: 240.3
-  a_jh: 2.625
-  jh_enabled: false
-  jh_L_c: 1000.0
-  jh_z0_rep: 0.03
-  k_cutoff_slope: 0.3
-  projection: mesh
   H0: 1284
   proj3d_iters: 1000
   proj3d_tol: 0.0001
-  proj3d_precond: fastpoisson
-  proj3d_recon: face
   elev_nan_sea_level: true
-  proj3d_forcing: anomaly
   proj3d_anom_l: 3000.0
   proj3d_remove: terrain
   proj3d_pad_px: 15
   proj3d_terrain_sigma_px: 1.0
   speed_k0: -0.9138
   speed_k1: 0.04046
-  bg_prefilter: 0.0
   halo_inputs: true
   terrain_halo: true
   wind_mean: solve
@@ -686,43 +607,17 @@ prior:
   allow_analysis_leak: false
   hybrid_fine: null
   hybrid_octaves: 0
-  z0c_smooth_px: 8.0
   momentum_iters: 0
   momentum_c: 0.5
   momentum_floor: 0.5
-  momentum_layers: false
-  momentum_scheme: central
   momentum_drag: 0.0
-  momentum_drag_layers: all
   momentum_drag_h: 10.0
-  momentum_visc: 0.0
-  momentum_tol: 0.0
   proj3d_layers: 16
   proj3d_alpha: 0.31
   proj3d_vgrowth: 1.3
-  mo_init: false
-  mo_blend: 1.0
-  veer: false
-  veer_z: 80.0
-  h0_blh_c: 0.0
-  h0_blh_min: 300.0
-  h0_blh_max: 6000.0
-  wn_solar_slope: false
-  wn_surface_props: false
-  mo_psi: false
-  mo_stab_k: 0.0
   alpha_net_weights: configs/prior_catalog/wind/alpha_net_mass_terr_ocean_spd_anet_norough_v1109.pt
   alpha_source: fixed
-  stab_alpha_k: 0.0
-  div_source_c: 0.0
-  diurnal_c: 0.0
-  diurnal_c_night: 0.15
-  c_temp: 0.0
-  stab_k: 0.0
   stab_dT0: 3.0
-  rough_coarse_d: false
-  rough_gamma: 0.0
-  veg_shear_c: 0.0
   gain: 3.0
   hipass_bands: 0
   struct_gain: 1.0
@@ -733,18 +628,12 @@ prior:
     gamma_td_up: 0.0001074
     gamma_t_stab: 0.01122
     gamma_eff_max: 0.007
-    cold_pool_c: 0.0
     stab_dT0: 3.0
     l_coarse: 3000.0
     td_cap: true
     td_cap_grad: true
     td_valley_k: 1.423
     td_valley_d: 300.0
-    coast_t: 0.0
-    coast_td: 0.0
-    coast_L: 25000.0
-    lc_t: 0.0
-    lc_td: 0.0
 hrrr_cond_vars:
 - cloud_cover
 - skin_t
@@ -764,13 +653,6 @@ phys_head:
   fm_ref_gain: 1.0
   prior_input_only: false
   bg_input: false
-  base_loss_weight: 0.0
-  struct_fc_reduction: l2
-  struct_fc_energy_normalization: sqrt_count
-  pair_corr_weight: 0.0
-  log_s_weight: 0.0
-  pair_min_pairs: 30
-  struct_fc_weight: 0.0
   spec_weight: 0.01
   spec_tau: 2.5
   spec_bands_m:
@@ -798,7 +680,6 @@ dataset_children_off:
 - hrrr_upper
 init_weights_allow_plain_earthdit: true
 fgn:
-  family: WN3
   enabled: true
   deterministic: false
   noise_enabled: true

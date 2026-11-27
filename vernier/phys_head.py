@@ -48,37 +48,9 @@ from typing import cast
 import torch
 from omegaconf import DictConfig, OmegaConf, open_dict
 
-from vernier.fgn_mode import ensemble_enabled
 from vernier.sample import forward_noised, regression_inputs
 
 VARIANTS = ("physics_mean",)
-
-# Knobs that belonged to the removed 2026-08 head experiments. Rejected LOUDLY so a stale
-# config or CLI override fails at compose with a pointer, not silently no-ops.
-_REMOVED_KNOBS = (
-    "struct_an_weight",
-    "struct_pre_weight",
-    "struct_ref_gain",
-    "pre_energy_weight",
-    "pre_energy_band_weights",
-    "pre_energy_huber_delta",
-    "pre_energy_eps_mps",
-    "artificial_stations",
-    "coarse_prehead",
-    "finecoarse",
-    "finecoarse_px",
-    "pair_huber_weight",
-    "pair_huber_delta_mps",
-    "pair_eps",
-    "pair_bands",
-    "grad_probe",
-    "coarse_stats_name",
-    "verify_isolation",
-    "isolation_atol",
-    "isolation_rtol",
-    "struct_loss_weight",
-)
-
 
 def hrrr_cond_tag(cfg) -> str:
     """``'fc'`` when the composed hrrr conditioner reads the (init, lead) FORECAST store,
@@ -173,7 +145,7 @@ def apply_phys_head(cfg: DictConfig, overrides: list[str] | None = None) -> None
     ``phys_head.solver`` into the five ``prior.momentum_*`` knobs.
 
     Selecting a solver is ONE key. The knobs are written here from
-    :func:`vernier.physics.prior_pins.solver_knobs` — overwriting whatever the composed base
+    :func:`vernier.physics.prior.solver_knobs` — overwriting whatever the composed base
     (``prior_terrain``) shipped as its own defaults — and the four calibrated scalars stay
     ``"auto"`` so ``build_prior_spec`` resolves the registry row for the SAME mode.
 
@@ -185,29 +157,17 @@ def apply_phys_head(cfg: DictConfig, overrides: list[str] | None = None) -> None
 
     Idempotent: the standalone validator reloads the already-surgered ``cfg.yaml``.
     """
-    from vernier.physics.prior_pins import registry_modes, solver_knobs
+    from vernier.physics.prior import SOLVER_MODES, solver_knobs
 
     ph = cfg.get("phys_head") or {}
     if not ph:
         return  # not a phys_head recipe at all
-    _removed = sorted(k for k in _REMOVED_KNOBS if ph.get(k) is not None)
-    if _removed:
-        raise ValueError(
-            f"phys_head.{{{', '.join(_removed)}}} belonged to the removed 2026-08 physics-head "
-            "experiments (head variants, artificial stations, station-pair losses, pre-solve "
-            "regularizers, struct_ref_gain) — resurrect from branch andos/20260821/wf3d-runaway "
-            "(pre-trim tip be3817d); see wiki/physics/head/wind_head.md"
-        )
     variant = ph.get("variant", None)
     if variant is None:
-        raise ValueError(
-            "phys_head.variant=null (the solver-off control) was removed with the head "
-            "experiments — the only supported variant is physics_mean; resurrect the control "
-            "from branch andos/20260821/wf3d-runaway"
-        )
+        raise ValueError("phys_head.variant must be set; the only supported variant is physics_mean")
     variant = str(variant)
     if variant not in VARIANTS:
-        raise ValueError(f"phys_head.variant must be one of {list(VARIANTS)} (or absent), got {variant!r}")
+        raise ValueError(f"phys_head.variant must be one of {list(VARIANTS)}, got {variant!r}")
 
     def _sel(path: str, default=None):
         return OmegaConf.select(cfg, path, default=default)
@@ -302,15 +262,7 @@ def apply_phys_head(cfg: DictConfig, overrides: list[str] | None = None) -> None
             "and SongUNetFM already lifts coarse conditioners itself"
         )
 
-    # -- physics contract: mesh solver family, JH off --
     prior = cfg.get("prior") or {}
-    if str(prior.get("projection", "depth")) != "mesh":
-        raise ValueError(
-            "phys_head requires prior.projection=mesh — the vertical mesh solvers are the only supported "
-            "final operation (the layers/unit/depth family is not a physics_mean path)"
-        )
-    if bool(prior.get("jh_enabled", True)):
-        raise ValueError("phys_head requires prior.jh_enabled=false — Jackson-Hunt is redundant under mesh")
     _dedup_an_store_children(cfg)
 
     # -- exclusive with the other target/baseline mechanisms --
@@ -324,12 +276,7 @@ def apply_phys_head(cfg: DictConfig, overrides: list[str] | None = None) -> None
             "composition IS the baseline (under objective=fm the surgery sets as_mean itself)"
         )
     if float(_sel("phys.weight", default=0.0) or 0.0) != 0.0:
-        raise ValueError(
-            "phys_head requires phys.weight=0 — structural regularization on the DELIVERED field is the "
-            "(default-off) phys_head.struct_fc_weight term, not the pre-solve CurlDiv matching loss"
-        )
-    if float(ph.get("base_loss_weight", 0.0) or 0.0) < 0.0 or float(ph.get("struct_fc_weight", 0.0) or 0.0) < 0.0:
-        raise ValueError("phys_head.base_loss_weight / struct_fc_weight must be >= 0")
+        raise ValueError("phys_head requires phys.weight=0")
     # Under objective=fm the ceiling scores the one-step DELIVERED estimate mean + x̂1 with its own t-gate
     # (phys_head.spec_t_max / spec_t_power / spec_warmup_steps, defaulting to the FM struct gate phys.*): see
     # fm_wind_spectral_excess. The gate knobs are FM-only.
@@ -353,41 +300,12 @@ def apply_phys_head(cfg: DictConfig, overrides: list[str] | None = None) -> None
                 "phys_head.spec_weight compares the delivered wind spectrum with the wind PRIOR's; with "
                 "prior.wind_mean=background (no wind prior) the reference is zero — turn the term off"
             )
-    struct_fc_reduction = str(ph.get("struct_fc_reduction", "l2")).lower()
-    if struct_fc_reduction not in {"l1", "l2", "fair_crps", "fair_energy"}:
-        raise ValueError(
-            f"phys_head.struct_fc_reduction must be 'l1', 'l2', 'fair_crps' or 'fair_energy', got {struct_fc_reduction!r}"
-        )
-    if struct_fc_reduction in {"fair_crps", "fair_energy"} and (fm or not ensemble_enabled(cfg)):
-        raise ValueError(f"phys_head.struct_fc_reduction={struct_fc_reduction} requires FGN regression ensembles")
-    dc_normalization = str(ph.get("struct_fc_energy_normalization", "sqrt_count"))
-    if dc_normalization not in {"none", "sqrt_count"}:
-        raise ValueError(
-            "phys_head.struct_fc_energy_normalization must be 'sqrt_count' (legacy 'none' is inert outside ES)"
-        )
-    if struct_fc_reduction == "fair_energy" and dc_normalization != "sqrt_count":
-        raise ValueError(
-            "phys_head.struct_fc_energy_normalization must be 'sqrt_count' for fair_energy; raw DivCurl ES was removed"
-        )
     _g_reg = ph.get("fm_ref_gain", 1.0)
     if not fm and float(1.0 if _g_reg is None else _g_reg) != 1.0:
         raise ValueError(
-            "phys_head.fm_ref_gain is the FM velocity-form reference gain (objective=fm only) — "
-            "the regression struct_fc has no gain (the discriminative struct_ref_gain sweep was "
-            "monotone-worse and was removed)"
+            "phys_head.fm_ref_gain is the FM velocity-form reference gain (objective=fm only)"
         )
     if fm:
-        if float(ph.get("pair_corr_weight", 0.0) or 0.0) > 0.0 or float(ph.get("log_s_weight", 0.0) or 0.0) > 0.0:
-            raise ValueError(
-                "phys_head.pair_corr_weight / log_s_weight score the DELIVERED field and are defined for "
-                "objective=regression only (the fm endpoint estimate is noise-dominated at low t)"
-            )
-        if float(ph.get("base_loss_weight", 0.0) or 0.0) > 0.0:
-            raise ValueError(
-                "phys_head.base_loss_weight is a regression-only diagnostic — under objective=fm the "
-                "target is already mean-centered (obs − mean), so a station loss against the mean is "
-                "a loss against zero"
-            )
         _pcfg = cfg.get("phys") or {}
         if float(_pcfg.get("t_max", 1.0)) <= 0 or float(_pcfg.get("t_power", 0.0)) < 0:
             raise ValueError("phys.t_max must be > 0 and phys.t_power >= 0 (the FM struct-term gate)")
@@ -424,12 +342,9 @@ def apply_phys_head(cfg: DictConfig, overrides: list[str] | None = None) -> None
         _inject_bg_stream(cfg)
 
     # -- solver mode -> the five momentum knobs (registry-derived, single source) --
-    solver = str(ph.get("solver", "fsmom2"))
-    if solver not in registry_modes():
-        raise ValueError(
-            f"phys_head.solver={solver!r} has no calibrated row in configs/prior_pins.yaml "
-            f"(available: {sorted(registry_modes())})"
-        )
+    solver = str(ph.get("solver", "mass"))
+    if solver not in SOLVER_MODES:
+        raise ValueError(f"phys_head.solver={solver!r} is not a solver mode (available: {sorted(SOLVER_MODES)})")
     # Explicit pins (h_b, H0, rough_gamma, proj3d_alpha) are fitted for ONE solve. A config that
     # pins them names that solve in `phys_head.pins_solver`; flipping only `phys_head.solver`
     # would silently pair the new solve with the old constants.
@@ -447,8 +362,7 @@ def apply_phys_head(cfg: DictConfig, overrides: list[str] | None = None) -> None
         raise ValueError(
             f"phys_head runs override the solver knobs {forced} from phys_head.solver={solver!r} "
             f"({knobs}) — setting prior.momentum_* on the CLI would pair these knobs with a DIFFERENT "
-            "mode's calibrated pins (resolve_auto_pins keys off the mode signature). Pick the mode with "
-            "phys_head.solver=<mass|mom2|mom4|fsmom2|fsmom4|fsmom6|fsmom8|lfsmom6|mdrag6> instead."
+            f"mode's calibrated constants. Pick the mode with phys_head.solver=<{'|'.join(SOLVER_MODES)}> instead."
         )
     with open_dict(cfg):
         for k, v in knobs.items():
@@ -644,7 +558,6 @@ def build_phys_head_spec(cfg: DictConfig, prior_spec: dict | None, raw_model, *,
     variant = str(variant)
 
     from vernier.data.dummy import noise_stream_names
-    from vernier.metrics import CurlDivLoss
     from vernier.physics import WindPhysicsHead
 
     if prior_spec is None:
@@ -679,20 +592,9 @@ def build_phys_head_spec(cfg: DictConfig, prior_spec: dict | None, raw_model, *,
         prior_spec["cfg"],
         resid_std=(float(rs[0]), float(rs[1])),
         upsample_mode=str(prior_spec["upsample_mode"]),
-        solver_mode=str(ph.get("solver", "fsmom2")),
+        solver_mode=str(ph.get("solver", "mass")),
     )
     obj = str(cfg.get("objective", "fm"))
-    base_w = float(ph.get("base_loss_weight", 0.0))
-    struct_fc_w = float(ph.get("struct_fc_weight", 0.0))
-    pair_corr_w = float(ph.get("pair_corr_weight", 0.0) or 0.0)
-    pair_min_pairs = int(ph.get("pair_min_pairs", 30) or 0)
-    log_s_w = float(ph.get("log_s_weight", 0.0) or 0.0)
-    if log_s_w < 0:
-        raise ValueError(f"phys_head.log_s_weight must be >= 0 (got {log_s_w})")
-    if pair_corr_w < 0 or pair_min_pairs < 2:
-        raise ValueError(
-            f"phys_head.pair_corr_weight must be >= 0 and pair_min_pairs >= 2 (got {pair_corr_w}, {pair_min_pairs})"
-        )
     # Structure-diagnostic bands (train/struct/* telemetry) come from the val
     # diagnostic's cfg.val.struct_bands so train-batch and val
     # curves score the same scales; res_m comes from the prior/target metadata
@@ -712,11 +614,6 @@ def build_phys_head_spec(cfg: DictConfig, prior_spec: dict | None, raw_model, *,
         "primary": noise_stream_names(raw_model)[0],
         "prior_input_only": bool(ph.get("prior_input_only", False)),
         "bg_input": "bg" in getattr(raw_model, "input_configs", {}),
-        "base_w": base_w,
-        "struct_fc_w": struct_fc_w,
-        "struct_fc_reduction": str(ph.get("struct_fc_reduction", "l2")).lower(),
-        "struct_fc_energy_normalization": str(ph.get("struct_fc_energy_normalization", "sqrt_count")),
-        "struct_fc_scope": str(OmegaConf.select(cfg, "fgn.divcurl", default="member")),
         "cond_tag": hrrr_cond_tag(cfg),  # raw background used for encoding + skill labels
         # FM struct-term gate — the legacy phys.* machinery verbatim: hard high-t cutoff
         # x t^p weighting (x̂1 is noise-dominated at low t), gate-weighted mean, linear
@@ -727,26 +624,8 @@ def build_phys_head_spec(cfg: DictConfig, prior_spec: dict | None, raw_model, *,
         # FM struct reference gain (velocity form): 1 = leash (e = v̂ + x0); g > 1 =
         # match toward g× the mean's texture (e = v̂ + x0 − (g−1)·mean_z).
         "fm_ref_gain": float(1.0 if ph.get("fm_ref_gain", 1.0) is None else ph.get("fm_ref_gain", 1.0)),
-        # CurlDiv between the delivered field (mean + residual) and the MEAN itself —
-        # final_z/base_z ARE residuals vs the raw background (encode), so the term is
-        # exactly CurlDiv(delta_z): "keep the texture the mean gave you".
-        "struct_loss": (
-            CurlDivLoss(
-                band_weights=[float(x) for x in ph.get("struct_band_weights", [0, 1, 1, 1, 1])],
-                reduction=str(ph.get("struct_fc_reduction", "l2")),
-                energy_normalization=str(ph.get("struct_fc_energy_normalization", "sqrt_count")),
-            )
-            if struct_fc_w > 0
-            else None
-        ),
         "struct_bands": [(float(lo), float(hi)) for lo, hi in _bands_src],
         "res_m": float(prior_spec["dx"]),
-        # Station-pair losses on the delivered wind (default off), per u10/v10 x val.struct_bands band,
-        # pooled over the batch and every DDP rank: placement (1 - corr(Δpred, Δobs)) and amplitude
-        # ([log(S_pred / S_obs)]^2, S = Σ squared pair increments).
-        "pair_corr_w": pair_corr_w,
-        "log_s_w": log_s_w,
-        "pair_min_pairs": pair_min_pairs,
     }
     spec_w = float(ph.get("spec_weight", 0.0) or 0.0)
     spec_tau = float(ph.get("spec_tau", 2.0))
@@ -789,8 +668,6 @@ def build_phys_head_spec(cfg: DictConfig, prior_spec: dict | None, raw_model, *,
         spec["spec_warmup"] = (
             spec["fm_warmup"] if _g["spec_warmup_steps"] is None else max(int(_g["spec_warmup_steps"]), 1)
         )
-    if (pair_corr_w > 0 or log_s_w > 0) and not spec["struct_bands"]:
-        raise ValueError("phys_head.pair_corr_weight / log_s_weight need val.struct_bands (the pair distance bands)")
     from vernier.temperature_targets import temperature_spec
 
     spec["temperature"] = temperature_spec(cfg)
@@ -802,21 +679,9 @@ def build_phys_head_spec(cfg: DictConfig, prior_spec: dict | None, raw_model, *,
             f"phys_head.spec_vars={spec_vars}: only the wind spectral ceiling is on main (the thermo ceiling lives on "
             "yawenz/20261030-decoder-cterm-bottleneck)"
         )
-    if base_w > 0:
-        import warnings
-
-        warnings.warn(
-            "phys_head.base_loss_weight > 0 contributes NO gradient: base_z is the frozen "
-            "zero-residual physics, independent of the network. It is a logged reference "
-            "term only — use struct_fc_weight for a trainable structural constraint on "
-            "the delivered field.",
-            stacklevel=2,
-        )
     if uv_idx is None:
-        _wind_terms = {k: spec.get(k, 0.0) for k in ("struct_fc_w", "spec_w", "pair_corr_w", "log_s_w")}
-        _on = sorted(k for k, v in _wind_terms.items() if isinstance(v, (int, float)) and v > 0)
-        if _on:
-            raise ValueError(f"phys_head: the wind loss terms {_on} need wind outputs (this layout has none)")
+        if float(spec.get("spec_w", 0.0)) > 0:
+            raise ValueError("phys_head: the spectral loss needs wind outputs (this layout has none)")
     if verbose:
         # Echo the ACTIVE variant + solver preset and every knob they imply: a dropped CLI
         # override should be catchable from the first lines of the log, not post-hoc.
@@ -824,16 +689,11 @@ def build_phys_head_spec(cfg: DictConfig, prior_spec: dict | None, raw_model, *,
         p = prior_spec["cfg"]
         print(
             f"[phys_head] variant={variant} solver={head.solver_mode} "
-            f"(momentum: iters={int(p.momentum_iters)} tol={float(p.momentum_tol)} scheme={p.momentum_scheme} "
-            f"visc={float(p.momentum_visc)} drag={float(p.momentum_drag)}) "
+            f"(momentum: iters={int(p.momentum_iters)} drag={float(p.momentum_drag)}) "
             f"mesh: layers={int(p.proj3d_layers)} H0={float(p.H0):.0f} alpha={float(p.proj3d_alpha):.4f} "
-            f"vgrowth={float(p.proj3d_vgrowth):.2f} cg_iters={int(p.proj3d_iters)} cg_tol={float(p.proj3d_tol):.1e} cg_precond={p.proj3d_precond} "
+            f"vgrowth={float(p.proj3d_vgrowth):.2f} cg_iters={int(p.proj3d_iters)} cg_tol={float(p.proj3d_tol):.1e} "
             f"| objective={obj} cond={spec['cond_tag']} resid_std={[round(s, 4) for s in head.resid_std]} "
-            f"base_w={base_w} struct_fc_w={struct_fc_w} "
-            f"struct_fc_reduction={spec['struct_fc_reduction']} "
-            f"struct_fc_energy_normalization={spec['struct_fc_energy_normalization']} "
-            f"struct_fc_scope={spec['struct_fc_scope']} "
-            f"pair_corr_w={pair_corr_w} log_s_w={log_s_w} pair_min_pairs={pair_min_pairs}"
+            f"spec_w={float(ph.get('spec_weight', 0.0) or 0.0)}"
             + (
                 f" fm_gate(t_max={spec['fm_t_max']} t_power={spec['fm_t_power']} warmup={spec['fm_warmup']}) "
                 f"fm_ref_gain={spec['fm_ref_gain']}"
@@ -865,15 +725,11 @@ def phys_inputs(prior_spec: dict, batch: dict, cond_streams: dict, pcfg):
     pin = prior_physics_inputs(prior_spec, batch, cond_streams, pcfg)
     ctx = PhysCtx(
         elevation_m=pin["ele"],
-        z0=pin["z0"],
-        d=pin["d"],
-        z0_coarse=pin["z0c"],
         hw=pin["hw"],
         dx=prior_spec["dx"],
         meta=pin["meta"],
         t2m=pin["t2m"],
         skin_t=pin["skin_t"],
-        cloud=pin["cloud"],
         rotation=pin["rotation"],  # hrrr_wind_frame=earth: earth winds in/out, grid-frame solve
         elevation_halo=pin.get("ele_halo"),  # prior.terrain_halo: the padded / anomaly-forced solve's terrain
     )
@@ -952,7 +808,6 @@ def predict_phys_head(
     z: torch.Tensor | None = None,
     dropout_context=None,
     _mean: dict | None = None,
-    pyramid_context=None,
 ) -> dict:
     """THE physics-mean predictor — used identically by training, validation, rendering
     and offline inference. ``_mean`` (``solve_physics_mean`` / ``correct_physics_mean``) supplies an
@@ -985,8 +840,6 @@ def predict_phys_head(
     is_fgn = model_ensemble_enabled(model)
     if z is not None and not is_fgn:
         raise ValueError("explicit z requires FGNEarthDiT")
-    if pyramid_context is not None and not is_fgn:
-        raise ValueError("pyramid_context requires FGNEarthDiT")
     if num_members != 1 and not is_fgn:
         raise ValueError("num_members>1 requires FGNEarthDiT")
 
@@ -994,8 +847,6 @@ def predict_phys_head(
         model_kwargs = {"num_members": num_members, "z": z} if is_fgn else {}
         if dropout_context is not None:
             model_kwargs["dropout_context"] = dropout_context
-        if pyramid_context is not None:
-            model_kwargs["pyramid_context"] = pyramid_context
         if amp:
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
                 return forward_noised(model, x, t0, metadata, cond_streams, **model_kwargs)
@@ -1213,7 +1064,6 @@ def phys_head_sampler(
     num_members: int = 1,
     z: torch.Tensor | None = None,
     dropout_context=None,
-    pyramid_context=None,
     corrections_out: dict | None = None,
 ):
     """Wrap :func:`predict_phys_head` in :func:`vernier.sample.regress_predict`'s signature.
@@ -1247,7 +1097,6 @@ def phys_head_sampler(
             num_members=num_members,
             z=z,
             dropout_context=dropout_context,
-            pyramid_context=pyramid_context,
         )
 
         def _shape(value: torch.Tensor, k: str) -> torch.Tensor:
@@ -1319,11 +1168,9 @@ def phys_head_losses(
     WHOLE batch — so a sample with no stations in its window contributes neither error nor
     count, rather than diluting a per-sample mean with a spurious zero.
 
-    ``base_loss_weight`` (the same loss against the mean itself — diagnostic, zero
-    gradient) and ``struct_fc_weight`` (CurlDiv between the delivered field and the mean,
-    i.e. exactly CurlDiv(delta_z)) stay configurable and default to 0. There is
-    deliberately no dense analysis supervision and no soft mass loss — mass consistency
-    is enforced BY the mean solve, not by a penalty.
+    The one optional extra term is the spectral ceiling (``spec_weight``). There is no dense
+    analysis supervision and no soft mass loss: mass consistency is enforced by the mean solve,
+    not by a penalty.
 
     ``var_diag=False`` skips the :func:`per_var_loss_diag` telemetry (one host sync per
     channel); the trainer only asks for it on its logging steps."""
@@ -1332,38 +1179,6 @@ def phys_head_losses(
     if _vd:
         parts["var_diag"] = _vd
     loss = final_loss
-    if spec["base_w"] > 0:
-        # DIAGNOSTIC ONLY — build_phys_head_spec warns about this. base_z is the pure
-        # frozen physics with no neural input, so this term has identically zero
-        # gradient; it moves the logged number, never the weights.
-        parts["base"] = loss_fn(out["base_z"].float(), target, mask, weights=weights)
-        loss = loss + spec["base_w"] * parts["base"]
-    if spec["struct_fc_w"] > 0:
-        # The physics mean cancels from the derivative error, leaving delta_z.
-        # Historical `member` scope scores every member independently. FGN's optional
-        # `mean` scope first averages the correction and constrains only that product;
-        # Fair CRPS/ES retain K and therefore require member scope.
-        _bo: dict = {}
-        _sl = spec["struct_loss"].to(out["final_z"].device)
-        delta_z = out["delta_z"].float()
-        # CurlDiv is a functional of the WIND pair; drop any extra (thermo) channels.
-        _uv = tuple(spec.get("uv_idx", (0, 1)))
-        if int(spec.get("n_pred", 2)) != 2 or _uv != (0, 1):
-            delta_z = delta_z.index_select(delta_z.ndim - 4, torch.as_tensor(_uv, device=delta_z.device))
-        scope = spec.get("struct_fc_scope", "member")
-        if scope == "mean":
-            if delta_z.ndim != 6:
-                raise ValueError("struct_fc_scope=mean requires an FGN tensor shaped (K,B,2,T,H,W)")
-            struct_input = delta_z.mean(0)
-        else:
-            struct_input = (
-                delta_z.flatten(0, 1)
-                if delta_z.ndim == 6 and _sl.reduction not in {"fair_crps", "fair_energy"}
-                else delta_z
-            )
-        parts["struct_fc"] = _sl(struct_input, bands_out=_bo).mean()
-        loss = loss + spec["struct_fc_w"] * parts["struct_fc"]
-        parts.setdefault("band_diag", {}).update({f"struct_fc/{k}": float(v.mean().detach()) for k, v in _bo.items()})
     if spec.get("spec_w", 0.0) > 0:
         parts["spec"], sdiag = wind_spectral_excess(
             out["final_z"],
@@ -1378,13 +1193,6 @@ def phys_head_losses(
         )
         loss = loss + spec["spec_w"] * parts["spec"]
         parts.setdefault("band_diag", {}).update(sdiag)
-    pw, lw = spec.get("pair_corr_w", 0.0), spec.get("log_s_w", 0.0)
-    if pw > 0 or lw > 0:
-        corr, logs, pdiag = _pair_losses(out, target, mask, spec)
-        parts["pair_corr"], parts["log_s"] = corr, logs
-        # x world size: the pooled losses are global, and DDP averages gradients over ranks
-        loss = loss + _world_size() * (pw * corr + lw * logs)
-        parts.setdefault("band_diag", {}).update(pdiag)
     return loss, parts
 
 
@@ -1651,53 +1459,6 @@ def fm_wind_spectral_excess(
     return raw, diag
 
 
-def _world_size() -> int:
-    import torch.distributed as dist
-
-    return dist.get_world_size() if dist.is_available() and dist.is_initialized() else 1
-
-
-def _pair_losses(out: dict, target, mask, spec: dict) -> tuple[torch.Tensor, torch.Tensor, dict[str, float]]:
-    """``(1 - r, log-S)`` station-pair corr and amplitude of the DELIVERED wind vs the observed
-    wind (physical m/s), from one set of pooled pair statistics.
-
-    The observed wind is the residual target's wind channels through the head's own scale-only
-    decoder plus the raw interpolated background — the exact inverse of ``head.encode`` — so the
-    pair increments compare the same quantities the station loss does. Pooled over the batch and
-    all DDP ranks (one fixed-shape all_reduce, every rank, every step)."""
-    from vernier.metrics import pair_struct_losses
-
-    u_f, v_f = out["u_final"]
-    if u_f.ndim != 4:
-        raise ValueError("phys_head pair corr: deterministic delivered field (B, T, H, W) only, got ensemble members")
-    u_b, v_b = out["u_bg"]
-    uv = list(spec.get("uv_idx", (0, 1)))
-    pred = torch.stack([u_f, v_f], dim=1).float()
-    obs = spec["head"].decode(target[:, uv].float()) + torch.stack([u_b, v_b], dim=1).float()
-    m = mask if mask.shape[1] == 1 else mask[:, uv]
-    m = torch.broadcast_to(m.bool(), pred.shape)
-    corr, logs, d = pair_struct_losses(
-        pred,
-        obs.detach(),
-        m,
-        [0, 1],
-        res_m=spec["res_m"],
-        bands=spec["struct_bands"],
-        min_pairs=spec.get("pair_min_pairs", 30),
-    )
-    tags = [f"{int(lo)}_{int(hi)}" for lo, hi in spec["struct_bands"]]
-    names = ("u10", "v10")
-    pdiag: dict[str, float] = {}
-    for k, v in d.items():
-        stat, _, bi = k.rpartition("@")
-        if stat == "pairs":
-            pdiag[f"pair/pairs@{tags[int(bi)]}"] = v
-        elif stat.startswith(("corr/", "sratio/")):
-            kind, ch = stat.split("/")
-            pdiag[f"pair/{kind}/{names[int(ch)]}@{tags[int(bi)]}"] = v
-    return corr, logs, pdiag
-
-
 # Distance-to-nearest-station bins for the residual moment diagnostic [km]: the station cell
 # itself, then rings out to the tile interior; tiles with no station form their own bin.
 RESID_DIST_EDGES_KM = (0.1, 1.0, 2.0, 5.0, 10.0)
@@ -1858,20 +1619,6 @@ def phys_head_fm_losses(
         wm = torch.hypot(u_m + d[:, 0], v_m + d[:, 1]).mean(dim=(1, 2, 3))
         log["phys_head/wind_mag"] = float((wm * keep).sum() / denom)
     term = None
-    if spec["struct_fc_w"] > 0:
-        _bo: dict = {}
-        g = float(spec.get("fm_ref_gain", 1.0))
-        e = v_hat.float() + x0.float()
-        if g != 1.0:
-            e = e - (g - 1.0) * pm["mean_z"][:, uv].float()
-        _sl = spec["struct_loss"].to(e.device)
-        per = _sl(e, bands_out=_bo)  # (B,) — velocity-error div/curl vs the (gained) mean
-        raw = (per * keep).sum() / denom
-        ramp = min(1.0, (step + 1) / spec["fm_warmup"])
-        term = spec["struct_fc_w"] * ramp * raw
-        log["phys_head/loss_struct_fc"] = float(raw.detach())
-        log["phys_head/wloss_struct_fc"] = float(term.detach())
-        log.update({f"phys_head/struct_fc/{k}": float((v.detach() * keep).sum() / denom) for k, v in _bo.items()})
     if spec.get("spec_w", 0.0) > 0:
         # Wind spectral ceiling on the one-step DELIVERED estimate mean + x̂1 (fm_wind_spectral_excess), with its
         # own gate (phys_head.spec_t_*, default = the struct gate above) and ramp. Wind pair only.
@@ -1934,12 +1681,6 @@ def phys_head_log(out: dict, parts: dict, spec: dict | None = None) -> dict:
     bdiag = parts.pop("band_diag", None)
     vdiag = parts.pop("var_diag", None)
     log = {f"phys_head/loss_{k}": float(v.detach()) for k, v in parts.items()}
-    if spec is not None and "struct_fc" in parts and spec.get("struct_fc_w", 0.0) > 0:
-        log["phys_head/wloss_struct_fc"] = spec["struct_fc_w"] * float(parts["struct_fc"].detach())
-    if spec is not None and "pair_corr" in parts and spec.get("pair_corr_w", 0.0) > 0:
-        log["phys_head/wloss_pair_corr"] = spec["pair_corr_w"] * float(parts["pair_corr"].detach())
-    if spec is not None and "log_s" in parts and spec.get("log_s_w", 0.0) > 0:
-        log["phys_head/wloss_log_s"] = spec["log_s_w"] * float(parts["log_s"].detach())
     if spec is not None and "spec" in parts and spec.get("spec_w", 0.0) > 0:
         log["phys_head/wloss_spec"] = spec["spec_w"] * float(parts["spec"].detach())
     if bdiag:

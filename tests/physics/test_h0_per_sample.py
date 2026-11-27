@@ -1,10 +1,9 @@
-"""Per-sample H0 in the mesh solve (the PBLH-driven lid contract).
+"""Per-sample H0 in the solve.
 
-``H0`` was scalarized with ``reshape(())``, pinning one lid for a whole batch. A lid
-driven by HRRR ``blh`` varies sample to sample, so the solver must accept one value per
-sample — and, critically, must not let those samples leak into each other: every
-consumer adds H0 to a PER-SAMPLE terrain maximum, so a batched solve has to reproduce
-solving each sample alone.
+The terrain-only removal runs its flat-terrain solve with one lid per sample, so the solver must
+accept one value per sample — and must not let those samples leak into each other: every consumer
+adds H0 to a PER-SAMPLE terrain maximum, so a batched solve has to reproduce solving each sample
+alone.
 """
 
 from typing import Any
@@ -26,7 +25,7 @@ def _inputs():
 
 
 def test_scalar_paths_agree():
-    """float and 0-dim tensor stay bit-identical — the pre-existing contract."""
+    """float and 0-dim tensor are bit-identical."""
     u, v, ele = _inputs()
     a1, b1 = mass_project_mesh(u, v, ele, 100.0, H0=1500.0, **_KW)
     a2, b2 = mass_project_mesh(u, v, ele, 100.0, H0=torch.tensor(1500.0), **_KW)
@@ -42,15 +41,7 @@ def test_uniform_per_sample_reduces_to_the_scalar():
 
 
 def test_no_cross_sample_leakage():
-    """THE load-bearing one: differing lids in one batch must equal separate solves.
-
-    Asserted AT CONVERGENCE (tol 1e-10), where the two agree bit-for-bit. At the
-    operating tolerance they agree only to ~1e-4, and that residual is the CG stopping
-    criterion, not leakage: it is batch-level, so a sample's iteration count depends on
-    its batchmates — the same wart already documented for ``momentum_tol``. The
-    convergence sweep below pins that reading, so a future regression that DOES couple
-    samples cannot hide inside the tolerance.
-    """
+    """THE load-bearing one: differing lids in one batch must equal separate solves, bit for bit."""
     u, v, ele = _inputs()
     h = torch.tensor([800.0, 1500.0, 2500.0, 4000.0])
     kw: dict[str, Any] = dict(n_layers=8, alpha=0.5, iters=1500, tol=1e-10)
@@ -63,8 +54,7 @@ def test_no_cross_sample_leakage():
 
 def test_batched_equals_solo_at_any_tolerance():
     """Each element freezes at its OWN convergence (projection3d._cg), so a batched solve equals
-    the solo solves at every tolerance — not only at full convergence (before 2026-10-13 the
-    batch ran until its slowest element met tol, and the gap shrank only with the tolerance)."""
+    the solo solves at every tolerance — not only at full convergence."""
     u, v, ele = _inputs()
     h = torch.tensor([800.0, 1500.0, 2500.0, 4000.0])
     for iters, tol in ((120, 1e-4), (400, 1e-6), (1500, 1e-10)):
@@ -76,7 +66,7 @@ def test_batched_equals_solo_at_any_tolerance():
 
 
 def test_gradient_flows_per_sample():
-    """A fitted blh coefficient needs dL/dH0 per sample, not one pooled scalar."""
+    """dL/dH0 comes back per sample, not as one pooled scalar."""
     u, v, ele = _inputs()
     h = torch.tensor([800.0, 1500.0, 2500.0, 4000.0], requires_grad=True)
     a, b = mass_project_mesh(u, v, ele, 100.0, H0=h, **_KW)

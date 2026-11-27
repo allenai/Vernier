@@ -267,7 +267,7 @@ def test_loader_derived_wind_direction_uses_rotated_winds(tmp_path):
 
 
 def test_forecast_child_rotates_through_window_swap(tmp_path):
-    """ForecastZarrDataset swaps `_dataset` to an init-sliced view (and re-reads for lead offsets)."""
+    """ForecastZarrDataset swaps `_dataset` to an init-sliced view; the rotation follows the swap."""
     from vernier.data.dataset import ForecastZarrDataset
 
     x, y, lon, _lat = _grid(X0, Y0)
@@ -299,14 +299,13 @@ def test_forecast_child_rotates_through_window_swap(tmp_path):
         normalize=False,
         output_meta=False,
         data_vars={"lr": ["u10", "v10"]},
-        lead_offsets=[1],
         rotate_wind=True,
     )
     valid = inits[0] + pd.Timedelta(hours=1)
     out = child[(slice(x[2], x[9]), slice(y[2], y[9]), slice(valid, valid, (1, inits[0])))]["lr"]
     ue, ve = _expected_earth({"u10": u[0], "v10": v[0]}, lon)
-    np.testing.assert_allclose(out[0, 0].numpy(), ue[2], atol=1e-5)  # lead 1+1 = 2 (offset frame)
-    np.testing.assert_allclose(out[1, 0].numpy(), ve[2], atol=1e-5)
+    np.testing.assert_allclose(out[0, 0].numpy(), ue[1], atol=1e-5)  # the lead-1 (valid-time) frame
+    np.testing.assert_allclose(out[1, 0].numpy(), ve[1], atol=1e-5)
 
 
 # ---------------------------------------------------------------------------
@@ -356,33 +355,3 @@ def test_hrrr_wind_frame_resolution():
     assert _resolve_hrrr_wind_frame(cfg.data, "grid") == "grid"
     assert _resolve_hrrr_wind_frame(OmegaConf.create({"data": {}}).data, None) == "grid"
     assert _resolve_hrrr_wind_frame({}, None) == "grid"
-
-
-# ---------------------------------------------------------------------------
-# stores that carry their own earth-relative copies (vernier.data.hrrr_fullspan)
-# ---------------------------------------------------------------------------
-
-
-def _add_stored_earth(path: str, *, tag: str | None = "earth", finalize: bool = True) -> None:
-    """u10_earth / v10_earth written by the store builder itself (the production path), then
-    ``finalize`` (which certifies the earth pass: earth_done_fraction == 1)."""
-    import argparse
-
-    import zarr
-
-    from vernier.data import hrrr_fullspan as hf
-
-    zarr.open_group(path, mode="r+").attrs["grib_grid_attrs"] = {**GRIB_ATTRS, "GRIB_LaDInDegrees": 38.5}
-    hf.cmd_earth(
-        argparse.Namespace(
-            store=path, init=True, run=True, y_chunks_per_task=1, t_range=None, shard=None, threads=2, band_threads=2
-        )
-    )
-    if finalize:
-        hf.cmd_finalize(argparse.Namespace(store=path, note="test", sources=None))
-    if tag != "earth":
-        g = zarr.open_group(path, mode="r+")
-        for n in ("u10_earth", "v10_earth"):
-            g[n].attrs["wind_frame"] = tag or ""
-        zarr.consolidate_metadata(path)
-

@@ -245,18 +245,15 @@ def test_weights_default_one_and_zero_suppresses_numerator_not_count(loss):
     assert fn(pred, y, mask, torch.zeros(2)) == 0
 
 
-@pytest.mark.parametrize("injection", ["addition", "spatial_adaln"])
-@pytest.mark.parametrize("divcurl_es", [False, True])
-def test_joint_loss_backpropagates_to_fgn_without_output_changes(injection, divcurl_es):
+@pytest.mark.parametrize("noise", ["weather", "global"])
+def test_joint_loss_backpropagates_to_fgn_without_output_changes(noise):
     from tests.test_fgn import _inputs, _model
-    from vernier.metrics import CurlDivLoss
-    from vernier.phys_head import phys_head_losses
 
-    cfg, spec = joint_setup("none" if divcurl_es else "sqrt_count")
-    model = _model(injection=injection)
+    cfg, spec = joint_setup("sqrt_count")
+    model = _model(noise)
     keys = list(model.state_dict())
-    xt, t, terrain, rough = _inputs(batch=1)
-    prediction = model(xt, t, terrain=terrain, rough=rough, num_members=2)
+    xt, t, data = _inputs(batch=1)
+    prediction = model(xt, t, **data, num_members=2)
     ph_out = {
         "u_final": (prediction[:, :, 0] * 2 + 1, prediction[:, :, 1] * 2 + 1),
         "u_bg": (torch.ones_like(xt[:, 0]), torch.ones_like(xt[:, 1])),
@@ -270,26 +267,6 @@ def test_joint_loss_backpropagates_to_fgn_without_output_changes(injection, divc
         ph_out=ph_out,
         ph_spec={"head": SimpleNamespace(decode=lambda z: z * 2)},
     )
-    if divcurl_es:
-        # The raw/raw launch path: joint u/v/speed station ES plus joint banded
-        # DivCurl ES. No new output channels, model weights or logging keys.
-        ph_out.update(final_z=prediction, delta_z=prediction)
-        loss, parts = phys_head_losses(
-            ph_out,
-            value,
-            xt,
-            None,
-            {
-                "struct_fc_w": 2.5,
-                "struct_fc_scope": "member",
-                "struct_loss": CurlDivLoss(band_weights=[0, 1], reduction="fair_energy"),
-                "base_w": 0,
-            },
-            masked_mae,
-        )
-        torch.testing.assert_close(loss, value + 2.5 * parts["struct_fc"])
-        assert set(parts) == {"final", "struct_fc", "band_diag"}
-        value = loss
     value.backward()
     assert prediction.shape[2] == 2 and list(model.state_dict()) == keys
     assert any(p.grad is not None and bool(p.grad.abs().sum()) for p in model.parameters())

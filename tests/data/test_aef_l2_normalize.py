@@ -18,7 +18,6 @@ import torch
 
 import vernier.data.dataset as dataset_mod
 from vernier.data.dataset import AEFZarrDataset
-from vernier.train import load_cfg
 
 _ROOT = pathlib.Path(__file__).resolve().parents[2]
 

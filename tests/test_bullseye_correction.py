@@ -54,7 +54,6 @@ def _run_phys_head(monkeypatch, prior: torch.Tensor, corr: torch.Tensor):
         torch.device("cpu"),
         nfe=1,
         max_batches=1,
-        image_metrics=False,
         target_mode="residual",
         regression=True,
         ph_spec=ph_spec,

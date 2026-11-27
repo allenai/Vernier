@@ -101,7 +101,7 @@ def make_dummy_dataset(model, n_samples: int = 1024, seed: int = 0) -> DummyData
 
 
 class DummyStationDataset(Dataset):
-    """Dummy data that exercises the FULL station pipeline without ``/weka``:
+    """Dummy data that exercises the FULL station pipeline without any store:
     one random tensor per non-primary model stream plus a random station cloud
     (random values + a random binary validity mask) scattered onto the target
     grid through the **same** ``ObservationOperator`` + ``densify_stations`` path
@@ -204,13 +204,3 @@ def split_batch(batch: dict[str, torch.Tensor], model) -> tuple[dict, dict, dict
     cond_streams = {k: batch[k].float() for k in model.input_configs if k not in noise and k in batch}
     metadata = {k: batch[k] for k in meta_keys if k in batch}
     return targets, masks, metadata, cond_streams
-
-
-def supervise_target(batch: dict[str, torch.Tensor], key: str = "sims_target") -> torch.Tensor | None:
-    """The dense supervision-only target (``supervise=True`` child) the loader ships
-    under ``f"{data_var}_target"`` — NOT a model stream, so it is absent from
-    :func:`split_batch`. Returned fp32 in the child's (residualized, normalized)
-    space; ``None`` when the batch carries no such target (e.g. the dummy path).
-    Pair with an observation mask synthesized at loss time and a residual-space
-    rescale into the prediction's comparison space."""
-    return batch.get(key)

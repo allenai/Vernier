@@ -3,9 +3,9 @@
 Learning to resolve subkilometer surface weather from observations.
 
 > **Status: extraction in progress.** This repository is being extracted from the internal research codebase. The
-> training and validation path below runs from the materialized data release. The model, physics and evaluation code
-> still contain options the paper's models do not use, and Searchlight inference, the baselines and the paper scripts
-> are not here yet.
+> training and validation path below runs from the materialized data release, with the model, physics prior and data
+> code reduced to what the paper's models use. The trainer and the evaluation code still carry some metric families
+> the paper does not report, and Searchlight inference, the baselines and the paper scripts are not here yet.
 
 ## Data
 

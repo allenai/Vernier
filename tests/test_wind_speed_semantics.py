@@ -177,7 +177,7 @@ def test_speed_diagnostics_do_not_change_uv_metrics_or_extra_model_calls(monkeyp
     from tests.test_ensemble_score_metrics import _forecast_fixture
 
     model, batch, calls = _forecast_fixture(monkeypatch, 4, kind)
-    kwargs = dict(nfe=1, var_names=VARS, image_metrics=False, regression=kind == "fgn", crps_members=4)
+    kwargs = dict(nfe=1, var_names=VARS, regression=kind == "fgn", crps_members=4)
     actual = train.eval_sample_metrics(model, [batch], "cpu", **kwargs)
     assert "val_ens_mean/wind_speed_mean_members/mae" in actual["sums"]
     monkeypatch.setattr(derived, "derived_metric_sums", lambda *a, **kw: ({}, {}))

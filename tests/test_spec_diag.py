@@ -152,7 +152,6 @@ def test_eval_routes_only_probabilistic_mean_to_imprint(monkeypatch, kind, k):
         "cpu",
         nfe=1,
         var_names=["u10", "v10"],
-        image_metrics=False,
         regression=kind != "fm",
         crps_members=k,
         spec_diag=True,

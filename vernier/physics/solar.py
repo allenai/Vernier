@@ -1,10 +1,8 @@
 """Solar geometry — cosine of the solar zenith angle.
 
-Kept as its own tiny module so the diurnal slope-flow parameterization and any
-future insolation-aware code share ONE zenith computation. (The model-side
-``SolarInsolationEmbedder`` in ``vernier/models/embed.py`` learns its own embedding
-from raw ``lat``/``doy`` scalars — it does not compute a zenith angle — so there
-is nothing to factor out of it; this is the physics-side counterpart.)
+One zenith computation for the physics side (the learned stability alpha, the skin-temperature
+head). (The model-side ``SolarInsolationEmbedder`` in ``vernier/models/embed.py`` learns its own
+embedding from raw ``lat``/``doy`` scalars and does not compute a zenith angle.)
 
 Units contract: ``lat``/``lon`` in DEGREES (lon east-positive), ``doy`` in
 [1, 366], ``hour_utc`` in [0, 24) fractional hours. All arguments broadcast
@@ -28,8 +26,7 @@ def cos_solar_zenith(
     """cos(solar zenith), NOT clamped — negative values mean the sun is below the
     horizon (night). Standard low-precision astronomy (declination from the
     cosine formula, true-solar-time from longitude, no equation-of-time term —
-    the ±15 min it omits is far inside the diurnal parameterization's own
-    crudeness):
+    it omits ±15 min):
 
         decl  = -23.44 deg * cos(2*pi * (doy + 10) / 365)
         h_sol = hour_utc + lon_deg / 15            (local solar hour)

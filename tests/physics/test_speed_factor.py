@@ -1,4 +1,4 @@
-"""Bulk speed factor exp(speed_k0 + speed_k1 * tanh(dtemp / stab_dT0)) on the delivered wind (2026-10-20)."""
+"""Bulk speed factor exp(speed_k0 + speed_k1 * tanh(dtemp / stab_dT0)) on the delivered wind."""
 
 from __future__ import annotations
 
@@ -8,16 +8,14 @@ from typing import Any
 
 import torch
 
-from vernier.physics import WindPriorConfig, compute_wind_prior
-from vernier.physics.prior_pins import solver_knobs
+from vernier.physics import WindPriorConfig, compute_wind_prior, solver_knobs
 
 H = W = 32
 
 
 def _cfg(**kw) -> WindPriorConfig:
     base = WindPriorConfig(
-        projection="mesh", jh_enabled=False, proj3d_layers=6, proj3d_vgrowth=1.3, proj3d_iters=500, proj3d_tol=1e-6,
-        proj3d_precond="fastpoisson", h_b=150.0, H0=800.0, rough_gamma=0.75, proj3d_alpha=0.5, z0c_smooth_px=2.0,
+        proj3d_layers=6, proj3d_vgrowth=1.3, proj3d_iters=500, proj3d_tol=1e-6, H0=800.0, proj3d_alpha=0.5,
         **solver_knobs("mass"),
     )  # fmt: skip
     return dataclasses.replace(base, **kw)
@@ -28,11 +26,10 @@ def _run(cfg, dtemp=None):
     ele = (900.0 + 300.0 * torch.exp(-((xx - 16) ** 2 + (yy - 16) ** 2) / 30.0))[None, None]
     u = torch.full((1, 1, H, W), 5.0)
     v = torch.full_like(u, 1.0)
-    z = torch.full_like(u, 0.05)
     kw: dict[str, Any] = {}
     if dtemp is not None:
         kw = dict(t2m=torch.full_like(u, 280.0), skin_t=torch.full_like(u, 280.0 + dtemp))
-    return compute_wind_prior(u, v, ele, z, torch.zeros_like(z), z, (H, W), 100.0, cfg, upsample_mode="bicubic", **kw)
+    return compute_wind_prior(u, v, ele, (H, W), 100.0, cfg, upsample_mode="bicubic", **kw)
 
 
 def test_zero_factor_is_byte_identical():

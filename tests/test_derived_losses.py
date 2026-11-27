@@ -279,14 +279,14 @@ def test_l1_l2_are_memberwise_not_mean_error():
 
 
 @pytest.mark.parametrize("loss", ["l1", "l2", "fair_crps", "fair_energy"])
-@pytest.mark.parametrize("injection", ["addition", "spatial_adaln"])
-def test_fgn_backward_reaches_shared_weights_without_new_channels(loss, injection):
+@pytest.mark.parametrize("noise", ["weather", "global"])
+def test_fgn_backward_reaches_shared_weights_without_new_channels(loss, noise):
     from tests.test_fgn import _inputs, _model
 
-    model = _model(injection=injection)
+    model = _model(noise)
     parameter_keys = list(model.state_dict())
-    xt, t, terrain, rough = _inputs(batch=1)
-    prediction = model(xt, t, terrain=terrain, rough=rough, num_members=2)
+    xt, t, data = _inputs(batch=1)
+    prediction = model(xt, t, **data, num_members=2)
     s = spec(loss)
     if s.joint:
         from vernier.train import _fgn_station_loss

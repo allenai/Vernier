@@ -1,15 +1,11 @@
 """On-the-fly derived wind variables (`wind_speed`, `wind_direction`).
 
-Covers the registry (`vernier.data.derived`), `ZarrDataset._read_var_array`, and
-`StationDataset._load_values`'s raw-dep load → derive → mask-AND assembly — all
-CPU-only, no /weka.
+Covers the registry (`vernier.data.derived`) and `ZarrDataset._read_var_array` — CPU-only.
 """
 
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
-import torch
 
 from vernier.data.derived import compute_derived, deps_of, expand_raw, is_derived
 
@@ -66,21 +62,4 @@ def test_zarr_read_var_array_derives_and_matches_shape():
     wd = ZarrDataset._read_var_array(subset, "wind_direction")
     assert wd.shape == u.shape and (wd >= 0).all() and (wd < 360).all()
 
-
-def _fake_station_ds(monkeypatch, variables, df_rows):
-    """A StationDataset with just the attributes `_load_values` needs, and a
-    monkeypatched `load_hourly_window` returning a fixed long-format frame."""
-    from pathlib import Path
-
-    from vernier.data import dataset as D
-
-    ds = D.StationDataset.__new__(D.StationDataset)
-    ds.variables = list(variables)
-    ds._raw_variables = expand_raw(ds.variables)
-    ds.quality_filters = {}
-    ds.hourly_dir = Path(".")
-    ds.subset = type("S", (), {"station_ids": np.array(["A", "B"])})()
-    df = pd.DataFrame(df_rows)
-    monkeypatch.setattr(D, "load_hourly_window", lambda ts, sids, vars_, hd: df)
-    return ds
 

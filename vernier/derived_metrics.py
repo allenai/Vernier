@@ -475,59 +475,6 @@ def derived_metric_sums(
     return out, hist
 
 
-@torch.no_grad()
-def derived_dense_metric_sums(members, target, mask, variables):
-    """Dense physical-reference diagnostics; no vector CurlDiv on scalar speed."""
-    from vernier.data.derived import append_derived_fields
-    from vernier.metrics import atrous_bands
-
-    n = len(variables)
-    y, valid, names = append_derived_fields(target, variables, mask, dim=1)
-    if len(names) == n:
-        return {}
-    xs = [append_derived_fields(p, variables, dim=1)[0][:, n:] for p in members]
-    x = torch.stack(xs)
-    y = y[:, n:]
-    valid = torch.ones_like(y, dtype=torch.bool) if valid is None else valid[:, n:]
-    valid = valid & torch.isfinite(y) & torch.isfinite(x).all(0)
-    out = {}
-    for i, name in enumerate(names[n:]):
-        p, r = x[0, :, i], y[:, i]
-        m = valid[:, i]
-        p1, r1 = p[m], r[m]
-        count = float(r1.numel())
-        pre = f"val_sims/{name}"
-        se, ae, bias, _ = masked_error_sums(p1, r1)
-        out.update(
-            {
-                f"{pre}/{key}": (float(value), count)
-                for key, value in (
-                    ("mse", se),
-                    ("mae", ae),
-                    ("bias", bias),
-                    ("_m1", r1.sum()),
-                    ("_m2", r1.square().sum()),
-                )
-            }
-        )
-        if x.shape[0] > 1:
-            cp = crps_fair_map(x[:, :, i][:, m], r1)
-            out[f"{pre}/crps"] = float(cp.sum()), count
-        full = m.flatten(1).all(1)
-        if bool(full.any()) and min(p.shape[-2:]) > 32:
-            # B,T,H,W is already a valid 2D atrous input (T as channels).
-            for j, (pb, rb) in enumerate(zip(atrous_bands(p[full], 4)[::-1], atrous_bands(r[full], 4)[::-1])):
-                for key, value in (
-                    ("_pm1", pb.sum()),
-                    ("_pm2", pb.square().sum()),
-                    ("_rm1", rb.sum()),
-                    ("_rm2", rb.square().sum()),
-                    ("_pr", (pb * rb).sum()),
-                ):
-                    out[f"{pre}/band{j + 1}/{key}"] = float(value), float(pb.numel())
-    return out
-
-
 def non_calm_metric_key(key: str) -> str:
     """Map a finalized validation family into the observed non-calm wind W&B group."""
     root, rest = key.split("/", 1)

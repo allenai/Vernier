@@ -1,4 +1,4 @@
-"""HRRR wind frame: grid-relative <-> earth-relative rotation (wiki/data/wind_frame.md).
+"""HRRR wind frame: grid-relative <-> earth-relative rotation.
 
 HRRR ``u10``/``v10`` (and ``u80``/``v80``) are stored GRID-relative: the raw GRIB values
 (``GRIB_uvRelativeToGrid: 1``), with ``u`` along the Lambert-conformal +x axis and ``v``
@@ -151,16 +151,15 @@ HRRR_ANGLE_PARAMS = GridAngleParams(HRRR_LOV_DEG, HRRR_LATIN1_DEG, HRRR_LATIN2_D
 
 
 EARTH_CERT_ATTRS = ("earth_done_fraction", "earth_certified_n_leading")
-# Set by a writer that changed grid winds under the earth copies without knowing which slots (the GRIB converter).
-# Only `hrrr_fullspan earth --init --reopen a:b|all` clears it; `finalize` will not certify while it is set.
+# Set by a writer that changed grid winds under the earth copies without knowing which slots; the copies are
+# not certified while it is set.
 EARTH_STALE_ATTR = "earth_stale"
 
 
 def earth_copies_certified(attrs: Mapping[str, Any] | None, n_leading: int | None) -> bool:
     """True iff a store's stored ``u10_earth``/``v10_earth`` are certified complete for its CURRENT leading axis:
-    ``hrrr_fullspan finalize`` wrote ``earth_done_fraction == 1`` and ``earth_certified_n_leading`` equal to the
-    axis length, and no writer has latched ``EARTH_STALE_ATTR`` since. ``extend-axis``, ``link --t-range``, an
-    ``earth --init`` that re-opens rows and the GRIB converter drop the stamp, and a longer axis invalidates it.
+    the store's builder wrote ``earth_done_fraction == 1`` and ``earth_certified_n_leading`` equal to the
+    axis length, and no writer has latched ``EARTH_STALE_ATTR`` since. A longer axis invalidates the stamp.
     Uncertified copies may hold unwritten (NaN) or stale chunks: rotate the grid winds instead."""
     if not attrs or attrs.get(EARTH_STALE_ATTR):
         return False
@@ -173,8 +172,7 @@ def earth_copies_certified(attrs: Mapping[str, Any] | None, n_leading: int | Non
 
 
 def angle_params_from_attrs(attrs: Mapping[str, Any] | None) -> GridAngleParams | None:
-    """The angle constants from a store's ``grib_grid_attrs`` group attr (written by
-    ``gridded_convert2zarr._write_static``), or ``None`` when the store does not declare
+    """The angle constants from a store's ``grib_grid_attrs`` group attr, or ``None`` when the store does not declare
     grid-relative winds (``GRIB_uvRelativeToGrid != 1``) or lacks the Lambert keys."""
     if not attrs:
         return None
@@ -290,9 +288,9 @@ def max_centre_angle_error_deg(width_km: float, lat_deg: float, params: GridAngl
 # Terrain orientation frame (aspect / surface normals), checked against hrrr_wind_frame
 # ----------------------------------------------------------------------------------------------
 
-# Directional terrain variables and the frame they are in. ``aspect`` (process_glo_to_zarr) is the
+# Directional terrain variables and the frame they are in. ``aspect`` is the
 # downslope azimuth CW from GRID north (computed on the LCC grid), so ``normal_e``/``normal_n``
-# derived from it are grid-axis components. ``aspect_earth`` (scripts/add_earth_aspect.py) is CW
+# derived from it are grid-axis components. ``aspect_earth`` is CW
 # from TRUE north, and ``normal_e_earth``/``normal_n_earth`` are its east/north components.
 # ``normal_up``, ``slope`` and ``elevation`` are frame-free.
 TERRAIN_FRAME_VARS: dict[str, str] = {
@@ -331,7 +329,7 @@ def check_terrain_frame(children: Mapping[str, Any], terrain_frame: Any, wind_fr
     if tf != wind_frame:
         raise ValueError(
             f"terrain_frame={tf} but hrrr_wind_frame={wind_frame}: terrain orientation (aspect / surface "
-            "normals) and the winds must share one frame (wiki/data/wind_frame.md)"
+            "normals) and the winds must share one frame"
         )
     checked: list[str] = []
     for name, child in children.items():
@@ -349,7 +347,6 @@ def check_terrain_frame(children: Mapping[str, Any], terrain_frame: Any, wind_fr
                     if tf == "earth"
                     else "normal_e / normal_n / aspect"
                 )
-                + " (wiki/data/wind_frame.md)"
             )
         ds = getattr(child, "_dataset", None)
         dep = _ASPECT_FOR_FRAME[tf]
@@ -357,7 +354,7 @@ def check_terrain_frame(children: Mapping[str, Any], terrain_frame: Any, wind_fr
             if dep not in getattr(ds, "data_vars", {}):
                 raise ValueError(
                     f"dataset child {name!r}: terrain_frame={tf} needs `{dep}` in its store "
-                    + ("(run scripts/add_earth_aspect.py on it)" if tf == "earth" else "")
+                    + ("(the aspect CW from true north)" if tf == "earth" else "")
                 )
             tag = ds[dep].attrs.get("frame", "grid" if dep == "aspect" else None)
             if tag != tf:

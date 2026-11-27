@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from typing import Any, Literal
+from typing import Any
 
 import numpy as np
 import torch
@@ -361,15 +361,6 @@ class GradBandLoss(torch.nn.Module):
             mb = torch.broadcast_to(mask.float(), (b, nt, h, w))
             m = mb.unsqueeze(1).expand(b, c, nt, h, w).reshape(b, c * nt, h, w)
         return self.op(torch.cat([f, f], dim=1), mask=m, bands_out=bands_out)
-
-
-def physics_loss(x1_hat: torch.Tensor, uv_idx: tuple[int, int]) -> torch.Tensor:
-    """Zero-target :class:`CurlDivLoss` on the wind channels of a reconstructed FM target
-    ``x1_hat = xt + (1-t)·pred`` ("station corrections should not add rotational/divergent
-    structure at the HRRR scale"). Kept as the stable functional entry point; see
-    :class:`CurlDivLoss` for the per-sample return."""
-    op = CurlDivLoss().to(x1_hat.device)
-    return op(x1_hat[:, list(uv_idx)])
 
 
 def atrous_bands(x: torch.Tensor, J: int) -> list[torch.Tensor]:
@@ -827,66 +818,6 @@ def imprint2_sums(
                 prev = out.get(nm, (torch.zeros((), device=delta.device), torch.zeros((), device=delta.device)))
                 out[nm] = (prev[0] + (ratio * msk).sum(), prev[1] + msk.float().sum())
     return out
-
-
-def _divergence_2d(w: torch.Tensor) -> torch.Tensor:
-    """Central-difference 2-D divergence of a ``(B, 2, T, H, W)`` wind tensor.
-
-    Returns ``(B, T, H-2, W-2)`` — the interior divergence field."""
-    u, v = w[:, 0], w[:, 1]
-    du_dx = (u[..., 1:-1, 2:] - u[..., 1:-1, :-2]) / 2
-    dv_dy = (v[..., 2:, 1:-1] - v[..., :-2, 1:-1]) / 2
-    return du_dx + dv_dy
-
-
-def divergence_loss(
-    field: torch.Tensor,
-    uv_idx: tuple[int, int],
-    pool: int = 1,
-    reference: torch.Tensor | None = None,
-    ref_uv_idx: tuple[int, int] | None = None,
-) -> torch.Tensor:
-    """Divergence regularizer on the predicted wind field.
-
-    LEGACY (July '26 merge): overlaps with ``CurlDivLoss`` (per-sample, div+curl,
-    multiscale, masked, ``phys.target=sims`` matching). Slated to be folded into
-    CurlDivLoss as a ``reference=`` mode and removed — prefer ``phys`` for new
-    work, and never enable ``div.wn_ref`` together with ``phys.target=sims``
-    (they match the same kinematic structure twice).
-
-    **Without** ``reference`` (default): penalizes ``(∂u/∂x + ∂v/∂y)²`` — the
-    original zero-divergence prior (mass-conservation in 2-D).
-
-    **With** ``reference`` (e.g. WindNinja): penalizes
-    ``(div(pred) - div(ref))²`` — divergence *matching*. This is physically
-    more correct for surface winds because the true 2-D surface divergence is
-    NOT zero (it equals ``-∂w/∂z``, the vertical velocity gradient induced by
-    terrain). WindNinja's divergence field captures this terrain-induced
-    convergence/divergence pattern, so matching it shapes the predicted flow
-    topology (converge in valleys, diverge over ridges) without forcing
-    everything to be smooth/uniform.
-
-    ``reference`` must be on the same spatial grid as ``field`` (same H, W)
-    and in the same normalized space (both residualized + z-scored).
-
-    Returns a scalar (mean over batch, time, and space)."""
-    w = field[:, list(uv_idx)].float()
-    b, _, nt, h, wd = w.shape
-    if pool > 1:
-        w = F.avg_pool2d(w.reshape(b, 2 * nt, h, wd), pool)
-        w = w.reshape(b, 2, nt, *w.shape[-2:])
-    if min(w.shape[-2], w.shape[-1]) < 3:
-        raise ValueError(f"divergence_loss: grid {(w.shape[-2], w.shape[-1])} < 3px — central differences need ≥3")
-    div_pred = _divergence_2d(w)
-    if reference is not None:
-        ridx = ref_uv_idx if ref_uv_idx is not None else uv_idx
-        wr = reference[:, list(ridx)].float()
-        if pool > 1:
-            wr = F.avg_pool2d(wr.reshape(b, 2 * nt, h, wd), pool)
-            wr = wr.reshape(b, 2, nt, *wr.shape[-2:])
-        div_ref = _divergence_2d(wr)
-        return (div_pred - div_ref).square().mean()
-    return div_pred.square().mean()
 
 
 def station_band_pairs(
@@ -1723,19 +1654,6 @@ def ms_ssim(gen: torch.Tensor, real: torch.Tensor, data_range: float = 1.0, leve
 # LPIPS — see module docstring for the DDP-deadlock rationale.
 
 
-def build_lpips(device, net_type: Literal["vgg", "alex", "squeeze"] = "alex"):
-    """Construct an LPIPS metric (inputs expected in ``[-1, 1]``). Returns ``None``
-    if torchmetrics' image extras are unavailable."""
-    try:
-        from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
-
-        fn = LearnedPerceptualImagePatchSimilarity(net_type=net_type, normalize=False).to(device)  # type: ignore[arg-type]
-        fn.eval()
-        return fn
-    except Exception:
-        return None
-
-
 def lpips(gen: torch.Tensor, real: torch.Tensor, lpips_fn, device, batch_size: int = 64) -> float:
     """Mean LPIPS over frames. Calls ``lpips_fn.net`` directly (NOT update/compute)
     to avoid the rank-0-only DDP deadlock.
@@ -2274,50 +2192,3 @@ def sample_metrics(
             out["val/fwd"] = v
     return out
 
-
-def masked_sample_metrics(
-    gen: torch.Tensor,
-    real: torch.Tensor,
-    mask: torch.Tensor | None = None,
-    *,
-    var_names: list[str] | None = None,
-    lpips_fn=None,
-    device=None,
-    image_metrics: bool = True,
-    with_fwd: bool = False,
-    ms_ssim_levels: int | None = None,
-) -> dict[str, float]:
-    """Validation bundle for (sparse, observation-masked) station targets.
-
-    Reports every metric BOTH overall and per-variable:
-      * overall    — ``val/mse``, ``val/mae`` (+ ``val/psnr``, ``val/ssim``,
-        ``val/lpips`` when ``image_metrics``), over all channels.
-      * per-variable — ``val/{name}/mse``, ``val/{name}/mae`` (+ the image
-        metrics), one set per channel.
-
-    ``gen``/``real`` are ``(B, C, T, H, W)``; ``mask`` broadcasts — a per-variable
-    ``(B, C, T, H, W)`` station mask is sliced per channel, a ``(B, 1, T, H, W)``
-    mask is shared across channels. ``var_names`` (length ``C``) names the
-    per-variable groups. MSE/MAE are masked (valid cells only); the image metrics
-    (PSNR/SSIM/LPIPS) are dense and mask-blind.
-    """
-    c = gen.shape[1]
-    names = var_names if var_names is not None else [f"ch{i}" for i in range(c)]
-    per_var_mask = mask is not None and mask.shape[1] == c
-
-    def _bundle(g: torch.Tensor, r: torch.Tensor, m: torch.Tensor | None) -> dict[str, float]:
-        """Metric name → value for one field set (all channels, or a single one)."""
-        b = {"mse": float(masked_mse(g, r, m)), "mae": float(masked_mae(g, r, m))}
-        if image_metrics:
-            img = sample_metrics(
-                g, r, lpips_fn=lpips_fn, device=device, with_fwd=with_fwd, ms_ssim_levels=ms_ssim_levels
-            )
-            b.update({k.removeprefix("val/"): v for k, v in img.items() if k not in ("val/mse", "val/mae")})
-        return b
-
-    out: dict[str, float] = {f"val/{k}": v for k, v in _bundle(gen, real, mask).items()}
-    for i, nm in enumerate(names):
-        m_i = mask[:, i : i + 1] if (per_var_mask and mask is not None) else mask
-        for k, v in _bundle(gen[:, i : i + 1], real[:, i : i + 1], m_i).items():
-            out[f"val/{nm}/{k}"] = v
-    return out

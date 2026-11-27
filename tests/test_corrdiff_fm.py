@@ -111,16 +111,12 @@ def case():
     return cfg, model, ps, spec, cond, batch, metadata, mask
 
 
-def test_derived_background_keeps_mu_and_legacy_physics_codec_precedence():
+def test_derived_background_keeps_legacy_physics_codec_precedence():
     cfg = OmegaConf.create({"target_mode": "residual", "hrrr_registered": True})
     target = torch.zeros(1, 2, 1, 4, 4)
-    coarse, mu_abs, mu_z = (torch.full_like(target, value) for value in (1.0, 2.0, 3.0))
+    coarse = torch.full_like(target, 1.0)
     empty_batch: dict[str, torch.Tensor] = {}
     args = (cfg, target, ("u10", "v10"), empty_batch, {"hrrr": coarse})
-    bg, normalized = _derived_background(*args, mu_abs=mu_abs, mu_z=mu_z)
-    assert bg is mu_abs and normalized is False
-    bg, normalized = _derived_background(*args, mu_z=mu_z)
-    assert bg is mu_z and normalized is True
     # The wind-only physical head's codec ignores this background; no new bg_lift requirement.
     bg, normalized = _derived_background(*args, ph_out={"u_final": (target[:, 0], target[:, 1])})
     assert bg is coarse and normalized is True

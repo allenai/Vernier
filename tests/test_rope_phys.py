@@ -1,23 +1,21 @@
-"""Tests for index and scale-aware RoPE modes.
+"""Tests for the rotary position embedding: scale-aware 2-D spatial RoPE + temporal token-index 1-D RoPE.
 
 Covers the core guarantees (relative-position invariance, cross-resolution scale
-consistency, static-temporal pinning, fixed-mode reduction) plus a forward shape
-matrix over joint/cross x 3D/2D+1D x index/physical modes.
+consistency, static-temporal pinning, calibration) and the packed joint-attention buffers.
 """
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any
 
 import pytest
 import torch
 
 from vernier.models.earthdit import EarthDiT, InputConfig
 from vernier.models.embed import (
+    anchor_index,
     compute_rope_cos_sin_1d,
-    compute_rope_cos_sin_2d,
     compute_rope_cos_sin_2d_phys,
-    compute_rope_cos_sin_3d_phys,
     default_rope_dims_tyx,
     rotate_half,
 )
@@ -27,12 +25,8 @@ B, D, H, NB = 1, 32, 2, 2
 TOL = 1e-5
 
 
-# ---------------------------------------------------------------------------
-# Tiny model builders (mirror tests/test_earthdit*.py)
-# ---------------------------------------------------------------------------
-
-
-def _joint2(pe, **kw):
+def _joint2(**kw):
+    """A 4-frame fine stream and a 2-frame coarse stream (unequal T, unequal resolution)."""
     return EarthDiT(
         inputs={"noise": InputConfig([2, 4, 8, 8], [1, 1, 1]), "cond": InputConfig([2, 2, 2, 2], [2, 2, 2])},
         nodes={
@@ -41,40 +35,6 @@ def _joint2(pe, **kw):
         },
         streams=["p0", "p1"],
         outputs=[{"stream_idx": 0, "out_channels": 2}],
-        pos_embed_type=pe,
-        num_blocks=NB,
-        num_heads=H,
-        **kw,
-    ).to(DEVICE)
-
-
-def _joint_eq(pe, **kw):  # equal-T, needed by divided_space_time
-    return EarthDiT(
-        inputs={"noise": InputConfig([2, 4, 8, 8], [1, 1, 1]), "cond": InputConfig([2, 4, 4, 4], [1, 1, 1])},
-        nodes={
-            "p0": {"type": "patchify", "inputs": ["noise"], "dim": D, "patch": [1, 2, 2]},
-            "p1": {"type": "patchify", "inputs": ["cond"], "dim": D, "patch": [1, 2, 2]},
-        },
-        streams=["p0", "p1"],
-        outputs=[{"stream_idx": 0, "out_channels": 2}],
-        pos_embed_type=pe,
-        num_blocks=NB,
-        num_heads=H,
-        **kw,
-    ).to(DEVICE)
-
-
-def _cross2(pe, **kw):
-    return EarthDiT(
-        conditionals_attention="cross",
-        inputs={"noise": InputConfig([2, 4, 8, 8], [1, 1, 1]), "cond": InputConfig([2, 2, 2, 2], [2, 2, 2])},
-        nodes={
-            "p0": {"type": "patchify", "inputs": ["noise"], "dim": D, "patch": [1, 2, 2]},
-            "p1": {"type": "patchify", "inputs": ["cond"], "dim": D, "patch": [1, 1, 1]},
-        },
-        streams=["p0", "p1"],
-        outputs=[{"stream_idx": 0, "out_channels": 2}],
-        pos_embed_type=pe,
         num_blocks=NB,
         num_heads=H,
         **kw,
@@ -82,14 +42,6 @@ def _cross2(pe, **kw):
 
 
 def _fwd_joint2(m):
-    return m(torch.randn(B, 2, 4, 8, 8), torch.randn(B), cond=torch.randn(B, 2, 2, 2, 2))
-
-
-def _fwd_joint_eq(m):
-    return m(torch.randn(B, 2, 4, 8, 8), torch.randn(B), cond=torch.randn(B, 2, 4, 4, 4))
-
-
-def _fwd_cross2(m):
     return m(torch.randn(B, 2, 4, 8, 8), torch.randn(B), cond=torch.randn(B, 2, 2, 2, 2))
 
 
@@ -137,130 +89,15 @@ def test_scale_aware_same_physical_separation_same_phase():
     assert torch.allclose(lf, lc, atol=1e-5)
 
 
-def test_cross_stream_consistency_in_model():
-    """Two streams sharing the same physical grid get identical RoPE rows for tokens at
-    the same physical (y, x) — i.e. scale-awareness holds through the packed buffer."""
-    # noise & cond identical geometry (same patch*resolution, same extent) -> coincident tokens.
-    m = EarthDiT(
-        inputs={"noise": InputConfig([2, 2, 8, 8], [1, 1, 1]), "cond": InputConfig([2, 2, 8, 8], [1, 1, 1])},
-        nodes={
-            "p0": {"type": "patchify", "inputs": ["noise"], "dim": D, "patch": [1, 2, 2]},
-            "p1": {"type": "patchify", "inputs": ["cond"], "dim": D, "patch": [1, 2, 2]},
-        },
-        streams=["p0", "p1"],
-        outputs=[{"stream_idx": 0, "out_channels": 2}],
-        pos_embed_type="rope_phys_3d",
-        num_blocks=NB,
-        num_heads=H,
-    )
-    n_noise = m.stream_infos[0].grid_shape
-    n_tok = n_noise[0] * n_noise[1] * n_noise[2]
-    cos = cast(torch.Tensor, m.rope_cos)[0, 0]  # registered buffer (nn.Module attr typed Tensor|Module)
-    sin = cast(torch.Tensor, m.rope_sin)[0, 0]
-    # tokens [0:n_tok] are noise, [n_tok:2*n_tok] are cond, in the same order -> rows must match
-    assert torch.allclose(cos[:n_tok], cos[n_tok : 2 * n_tok], atol=TOL)
-    assert torch.allclose(sin[:n_tok], sin[n_tok : 2 * n_tok], atol=TOL)
-
-
-# ---------------------------------------------------------------------------
-# 3D / static-temporal handling
-# ---------------------------------------------------------------------------
-
-
-def test_3d_static_tokens_pinned_to_center():
-    """Static tokens (static_mask=True) are pinned to t_center, so two static tokens with
-    different original t but equal (y, x) get identical RoPE rows."""
-    dims = default_rope_dims_tyx(D)
-    coords = torch.tensor(
-        [
-            [0.0, 1.0, 2.0],  # static token, t=0
-            [9.0, 1.0, 2.0],  # static token, t=9 (same y,x)
-            [0.0, 1.0, 2.0],  # dynamic token, t=0
-        ]
-    )
-    static = torch.tensor([True, True, False])
-    cos, sin = compute_rope_cos_sin_3d_phys(
-        coords, D, dims, mode="banded", lam_min=2.0, lam_max=512.0, time_to_space=1.0, static_mask=static, t_center=4.0
-    )
-    cos, sin = cos[0, 0], sin[0, 0]
-    # the two static tokens collapse to the same row despite different t
-    assert torch.allclose(cos[0], cos[1], atol=TOL)
-    assert torch.allclose(sin[0], sin[1], atol=TOL)
-    # a dynamic token at t=0 differs (it is not pinned)
-    assert not torch.allclose(cos[0], cos[2], atol=1e-3)
-
-
-# ---------------------------------------------------------------------------
-# Fixed-mode reduction
-# ---------------------------------------------------------------------------
-
-
-def test_fixed_mode_reduces_to_plain_rope():
-    """mode='fixed', coord_scale=1, theta=10000 == the legacy compute_rope_cos_sin_2d."""
-    torch.manual_seed(2)
-    coords = torch.rand(20, 2) * 16
-    c0, s0 = compute_rope_cos_sin_2d(coords, D)
-    c1, s1 = compute_rope_cos_sin_2d_phys(coords, D, mode="fixed", theta=10000.0, coord_scale=1.0)
-    assert torch.allclose(c0, c1, atol=TOL)
-    assert torch.allclose(s0, s1, atol=TOL)
-
-
-# ---------------------------------------------------------------------------
-# Forward shape matrix + guards
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("pe", ["rope_3d", "rope_phys_3d"])
-def test_joint_forward(pe):
-    assert _fwd_joint2(_joint2(pe)).shape == (B, 2, 4, 8, 8)
-
-
-def test_joint_banded_forward():
-    assert _fwd_joint2(_joint2("rope_phys_3d", rope_calibration="banded")).shape == (B, 2, 4, 8, 8)
-
-
-@pytest.mark.parametrize("pe", ["rope_2d1d", "rope_phys2d_1d"])
-def test_joint_divided_forward(pe):
-    m = _joint_eq(pe, attention_type="divided_space_time")
-    assert _fwd_joint_eq(m).shape == (B, 2, 4, 8, 8)
-
-
-@pytest.mark.parametrize("pe", ["rope_3d", "rope_phys_3d"])
-def test_cross_forward(pe):
-    assert _fwd_cross2(_cross2(pe)).shape == (B, 2, 4, 8, 8)
-
-
-@pytest.mark.parametrize("pe", ["rope_2d1d", "rope_phys2d_1d"])
-def test_cross_divided_forward(pe):
-    m = _cross2(pe, attention_type="divided_space_time")
-    assert _fwd_cross2(m).shape == (B, 2, 4, 8, 8)
-
-
-@pytest.mark.parametrize(
-    "pe,attention_type",
-    [
-        ("rope_3d", "divided_space_time"),
-        ("rope_phys_3d", "divided_space_time"),
-        # rope_2d1d is divided-ONLY (its joint form collapses to rope_3d).
-        # rope_phys2d_1d is deliberately absent: it accepts BOTH attention types
-        # (see the test_phys2d1d_joint_* block below).
-        ("rope_2d1d", "joint_space_time"),
-    ],
-)
-def test_rope_modes_reject_wrong_attention_type(pe, attention_type):
-    with pytest.raises(ValueError, match="requires attention_type"):
-        _joint_eq(pe, attention_type=attention_type)
-
-
-def test_banded_lam_max_covers_extent():
-    """The banded calibration keeps lam_max >= the largest field extent (no wraparound)."""
-    m = _joint2("rope_phys_3d", rope_calibration="banded")
-    cfg = m._rope_phys_cfg()
-    extents = []
-    for s in m.stream_infos:
-        _, nh, nw = s.grid_shape
-        extents.append(max(nh * s.patch[1] * s.resolution[1], nw * s.patch[2] * s.resolution[2]))
-    assert cfg["lam_max"] >= max(extents)
+def test_fixed_calibration_divides_the_coordinates_by_the_reference_stride():
+    coords = torch.tensor([[0.0, 3.0], [8.0, 16.0]])
+    c1, s1 = compute_rope_cos_sin_2d_phys(coords, D, mode="fixed", coord_scale=4.0)
+    c2, s2 = compute_rope_cos_sin_2d_phys(coords / 4.0, D, mode="fixed", coord_scale=1.0)
+    assert torch.allclose(c1, c2, atol=TOL) and torch.allclose(s1, s2, atol=TOL)
+    with pytest.raises(ValueError):
+        compute_rope_cos_sin_2d_phys(coords, D, mode="bogus")
+    with pytest.raises(ValueError):
+        compute_rope_cos_sin_2d_phys(coords, D, mode="banded")  # needs lam_max
 
 
 def test_default_dims_tyx_sums_and_even():
@@ -272,69 +109,65 @@ def test_default_dims_tyx_sums_and_even():
 
 
 # ---------------------------------------------------------------------------
-# Temporal token-index behavior
+# The packed joint-attention buffers
 # ---------------------------------------------------------------------------
 
 
-def test_helper_regular_time_can_use_token_indices():
-    dims = (4, 6, 6)
-    dh = sum(dims)
-    coords = torch.tensor([[0.0, 1.0, 2.0], [3.0, 5.0, 6.0]])
-    token_t = torch.tensor([0.0, 1.0])
-    kw: dict[str, Any] = dict(mode="fixed", theta=10000.0, coord_scale=4.0, time_to_space=36.0)
-    cp, sp = compute_rope_cos_sin_3d_phys(coords, dh, dims, temporal_mode="phys", **kw)
-    cr, sr = compute_rope_cos_sin_3d_phys(
-        coords, dh, dims, temporal_mode="regular", regular_time_positions=token_t, **kw
-    )
-    d_t = dims[0]
-    # Spatial sub-block identical; temporal sub-block uses token index 1, not physical time 3.
-    assert torch.allclose(cp[0, 0, :, d_t:], cr[0, 0, :, d_t:], atol=TOL)
-    assert torch.allclose(sp[0, 0, :, d_t:], sr[0, 0, :, d_t:], atol=TOL)
-    assert not torch.allclose(cp[0, 0, :, :d_t], cr[0, 0, :, :d_t], atol=1e-3)
-    assert torch.allclose(cr[0, 0, 1, 0], torch.cos(torch.tensor(1.0)), atol=TOL)
-
-
-# ---------------------------------------------------------------------------
-# rope_phys2d_1d under joint_space_time — the one dual-attention RoPE mode:
-# one packed rotation with phys 2D spatial bands + ordinary token-index temporal.
-# ---------------------------------------------------------------------------
-
-
-def test_phys2d1d_joint_forward():
-    """Builds + forwards under joint attention, including unequal-T streams (the
-    case divided attention cannot serve)."""
-    m = _joint2("rope_phys2d_1d", attention_type="joint_space_time")
+@pytest.mark.parametrize("calibration", ["fixed", "banded"])
+def test_joint_forward_with_unequal_frame_counts(calibration):
+    m = _joint2(rope_calibration=calibration)
+    n_tokens = sum(s.num_tokens for s in m.stream_infos)
+    assert m.rope_cos.shape == m.rope_sin.shape == (1, 1, n_tokens, m._dim_head)
     assert _fwd_joint2(m).shape == (B, 2, 4, 8, 8)
-    m = _cross2("rope_phys2d_1d", attention_type="joint_space_time")
-    assert _fwd_cross2(m).shape == (B, 2, 4, 8, 8)
 
 
-def test_phys2d1d_joint_temporal_decoupled_from_advection_scale():
-    """The temporal ladder is ordinary token-index RoPE: changing the advection scale
-    (rope_time_to_space) must not move any buffer entry — while rope_phys_3d's
-    phys-coupled temporal block must respond to it."""
-    a = _joint2("rope_phys2d_1d", attention_type="joint_space_time", rope_time_to_space=10.0)
-    b = _joint2("rope_phys2d_1d", attention_type="joint_space_time", rope_time_to_space=1000.0)
-    assert torch.allclose(cast(torch.Tensor, a.rope_cos), cast(torch.Tensor, b.rope_cos), atol=TOL)
-    p = _joint2("rope_phys_3d", rope_time_to_space=10.0)
-    q = _joint2("rope_phys_3d", rope_time_to_space=1000.0)
-    assert not torch.allclose(cast(torch.Tensor, p.rope_cos), cast(torch.Tensor, q.rope_cos), atol=1e-3)
+def test_buffers_are_temporal_index_rope_next_to_physical_spatial_rope():
+    """Head dims [d_t | d_y + d_x]: 1-D RoPE of the temporal token index, 2-D RoPE of the physical (y, x)."""
+    m = _joint2()
+    d_t, d_y, d_x = default_rope_dims_tyx(m._dim_head)
+    token_t = torch.cat([c[:, 0] for c in m._stream_token_coords_3d()])
+    cos_t, sin_t = compute_rope_cos_sin_1d(token_t, d_t, theta=m.rope_theta)
+    yx = torch.cat([c[:, 1:] for c in m._stream_coords_3d(physical=True)])
+    cos_s, sin_s = compute_rope_cos_sin_2d_phys(yx, d_y + d_x, **m._rope_band_kwargs())
+    assert torch.equal(m.rope_cos, torch.cat([cos_t, cos_s], -1))
+    assert torch.equal(m.rope_sin, torch.cat([sin_t, sin_s], -1))
 
 
-def test_phys2d1d_joint_spatial_matches_phys3d():
-    """Same calibration -> the spatial sub-block is identical to rope_phys_3d's; only
-    the d_t temporal head-dims differ (token-index vs phys time)."""
-    m1 = _joint2("rope_phys2d_1d", attention_type="joint_space_time")
-    m2 = _joint2("rope_phys_3d")
-    d_t = m1._rope_phys_cfg()["dims_tyx"][0]
-    c1, c2 = cast(torch.Tensor, m1.rope_cos), cast(torch.Tensor, m2.rope_cos)
-    s1, s2 = cast(torch.Tensor, m1.rope_sin), cast(torch.Tensor, m2.rope_sin)
-    assert torch.allclose(c1[..., d_t:], c2[..., d_t:], atol=TOL)
-    assert torch.allclose(s1[..., d_t:], s2[..., d_t:], atol=TOL)
-    assert not torch.allclose(c1[..., :d_t], c2[..., :d_t], atol=1e-3)
+def test_cross_stream_consistency_in_model():
+    """Tokens of two streams at the same physical position get the same spatial rotation."""
+    m = EarthDiT(
+        inputs={"noise": InputConfig([2, 1, 8, 8], [1, 1, 1]), "cond": InputConfig([2, 1, 4, 4], [1, 2, 2])},
+        nodes={
+            "p0": {"type": "patchify", "inputs": ["noise"], "dim": D, "patch": [1, 2, 2]},
+            "p1": {"type": "patchify", "inputs": ["cond"], "dim": D, "patch": [1, 1, 1]},
+        },
+        streams=["p0", "p1"],
+        outputs=[{"stream_idx": 0, "out_channels": 2}],
+        num_blocks=NB,
+        num_heads=H,
+    )
+    n0 = m.stream_infos[0].num_tokens  # both streams: 4x4 tokens of 2 px on the same footprint
+    assert torch.allclose(m.rope_cos[0, 0, :n0], m.rope_cos[0, 0, n0:], atol=TOL)
+    assert torch.allclose(m.rope_sin[0, 0, :n0], m.rope_sin[0, 0, n0:], atol=TOL)
 
 
-def test_phys2d1d_joint_static_stream_pinned_to_token_center():
+def test_banded_lam_max_covers_extent():
+    """The banded calibration keeps lam_max >= the largest field extent (no wraparound)."""
+    m = _joint2(rope_calibration="banded")
+    band = m._rope_band_kwargs()
+    extents = []
+    for s in m.stream_infos:
+        _, nh, nw = s.grid_shape
+        extents.append(max(nh * s.patch[1] * s.resolution[1], nw * s.patch[2] * s.resolution[2]))
+    assert band["lam_max"] >= max(extents)
+
+
+@pytest.mark.parametrize(("norm", "scale"), [("primary", 2.0), ("max", 2.0), ("min", 2.0), (3.0, 3.0)])
+def test_rope_norm_sets_the_reference_stride(norm, scale):
+    assert _joint2(rope_norm=norm)._rope_band_kwargs()["coord_scale"] == scale
+
+
+def test_static_stream_pinned_to_token_center():
     """A static (T=1, conv 2d) stream is pinned to the temporal TOKEN centre: its
     temporal sub-block equals that of a dynamic token at the centre token index."""
     m = EarthDiT(
@@ -345,14 +178,12 @@ def test_phys2d1d_joint_static_stream_pinned_to_token_center():
         },
         streams=["p0", "p1"],
         outputs=[{"stream_idx": 0, "out_channels": 2}],
-        pos_embed_type="rope_phys2d_1d",
-        attention_type="joint_space_time",
         num_blocks=NB,
         num_heads=H,
     )
     assert m.stream_infos[1].static
-    d_t = m._rope_phys_cfg()["dims_tyx"][0]
-    cos = cast(torch.Tensor, m.rope_cos)[0, 0]
+    d_t = default_rope_dims_tyx(m._dim_head)[0]
+    cos = m.rope_cos[0, 0]
     tok = m._stream_token_coords_3d()
     n_noise = tok[0].shape[0]
     # noise token whose temporal TOKEN index == the centre (n_t=3 -> centre 1.0)
@@ -362,8 +193,8 @@ def test_phys2d1d_joint_static_stream_pinned_to_token_center():
     assert torch.allclose(static_rows, centre_row.expand_as(static_rows), atol=TOL)
 
 
-@pytest.mark.parametrize("pe", ["rope_2d1d", "rope_phys2d_1d"])
-def test_2d1d_temporal_uses_pooled_token_indices(pe):
+def test_temporal_block_uses_pooled_token_indices():
+    """A temporal patch of 3 over 6 frames gives token indices 0, 1 (not frame numbers)."""
     m = EarthDiT(
         inputs={"noise": InputConfig([2, 6, 8, 8], [1, 1, 1]), "cond": InputConfig([2, 6, 8, 8], [1, 1, 1])},
         nodes={
@@ -372,18 +203,18 @@ def test_2d1d_temporal_uses_pooled_token_indices(pe):
         },
         streams=["p0", "p1"],
         outputs=[{"stream_idx": 0, "out_channels": 2}],
-        pos_embed_type=pe,
-        attention_type="divided_space_time",
         num_blocks=NB,
         num_heads=H,
     )
-    expected_cos, expected_sin = compute_rope_cos_sin_1d(torch.arange(2).float(), m._dim_head, theta=m.rope_theta)
-    assert torch.allclose(cast(torch.Tensor, m.temporal_rope_cos), expected_cos, atol=TOL)
-    assert torch.allclose(cast(torch.Tensor, m.temporal_rope_sin), expected_sin, atol=TOL)
+    d_t = default_rope_dims_tyx(m._dim_head)[0]
+    expected_cos, expected_sin = compute_rope_cos_sin_1d(torch.arange(2).float(), d_t, theta=m.rope_theta)
+    per_frame = m.stream_infos[0].num_tokens // 2
+    assert torch.allclose(m.rope_cos[0, 0, [0, per_frame], :d_t], expected_cos[0, 0], atol=TOL)
+    assert torch.allclose(m.rope_sin[0, 0, [0, per_frame], :d_t], expected_sin[0, 0], atol=TOL)
 
 
 def _anchor_model(**kw):
-    """5-frame conditioner, single-frame primary (the T>1 forecast recipe shape) + a static stream."""
+    """5-frame conditioner, single-frame primary (the multi-hour forecast window shape) + a static stream."""
     return EarthDiT(
         inputs={
             "noise": InputConfig([2, 1, 8, 8], [1, 1, 1]),
@@ -397,20 +228,15 @@ def _anchor_model(**kw):
         },
         streams=["p0", "p1", "p2"],
         outputs=[{"stream_idx": 0, "out_channels": 2}],
-        pos_embed_type="rope_phys2d_1d",
-        attention_type="joint_space_time",
         num_blocks=NB,
         num_heads=H,
         **kw,
     )
 
 
-def test_temporal_anchor_centre_is_the_historical_alignment_and_last_puts_the_reference_frame_on_xt():
-    """rope_temporal_anchor: `centre` reproduces the old centre alignment bit-for-bit (the 5 frames at
-    -2..2 around the single-frame product); `last` puts frame 4 — the reference frame a
-    ref_frame=last product describes — on the product's own temporal coordinate."""
-    from vernier.models.embed import anchor_index
-
+def test_temporal_anchor_centre_aligns_the_window_centres_and_last_puts_the_reference_frame_on_xt():
+    """rope_temporal_anchor: `centre` puts the 5 frames at -2..2 around the single-frame product; `last` puts
+    frame 4 — the reference frame a ref_frame=last product describes — on the product's own temporal coordinate."""
     assert anchor_index("centre", 5) == 2.0 and anchor_index("last", 5) == 4.0 and anchor_index("first", 5) == 0.0
     assert anchor_index(-1, 5) == 4.0 and anchor_index("1", 5) == 1.0 and anchor_index("last", 1) == 0.0
     tok_c = _anchor_model()._stream_token_coords_3d()
@@ -429,17 +255,17 @@ def test_temporal_anchor_centre_is_the_historical_alignment_and_last_puts_the_re
 def test_static_temporal_none_zeroes_the_static_tokens_temporal_rope_block_only():
     """rope_static_temporal=none: the static stream's cos AND sin are 0 on the d_t sub-block (so its
     rotated q/k carry no temporal component — neutral to every frame), its spatial sub-block and every
-    dynamic token are untouched; `centre` (the default) keeps the historical pin."""
+    dynamic token are untouched; `centre` (the default) pins the static tokens to the anchor frame."""
     m0, m1 = _anchor_model(), _anchor_model(rope_static_temporal="none")
-    d_t = m1._rope_phys_cfg()["dims_tyx"][0]
+    d_t = default_rope_dims_tyx(m1._dim_head)[0]
     n0, n1 = (int(c.shape[0]) for c in m1._stream_token_coords_3d()[:2])
-    cos1, sin1 = cast(torch.Tensor, m1.rope_cos)[0, 0], cast(torch.Tensor, m1.rope_sin)[0, 0]
-    cos0, sin0 = cast(torch.Tensor, m0.rope_cos)[0, 0], cast(torch.Tensor, m0.rope_sin)[0, 0]
+    cos1, sin1 = m1.rope_cos[0, 0], m1.rope_sin[0, 0]
+    cos0, sin0 = m0.rope_cos[0, 0], m0.rope_sin[0, 0]
     static = slice(n0 + n1, None)
     assert torch.all(cos1[static, :d_t] == 0) and torch.all(sin1[static, :d_t] == 0)
     assert torch.equal(cos1[static, d_t:], cos0[static, d_t:]) and torch.equal(sin1[static, d_t:], sin0[static, d_t:])
     assert torch.equal(cos1[: n0 + n1], cos0[: n0 + n1]) and torch.equal(sin1[: n0 + n1], sin0[: n0 + n1])
-    assert torch.any(cos0[static, :d_t] != 0)  # the historical pin is a real rotation
+    assert torch.any(cos0[static, :d_t] != 0)  # the pin is a real rotation
     with pytest.raises(ValueError):
         _anchor_model(rope_static_temporal="zero")
     with pytest.raises(ValueError):
@@ -448,11 +274,28 @@ def test_static_temporal_none_zeroes_the_static_tokens_temporal_rope_block_only(
     m = _anchor_model(rope_temporal_anchor="last", rope_static_temporal="none").to(DEVICE).eval()
     x = {"noise": torch.randn(1, 2, 1, 8, 8), "cond": torch.randn(1, 2, 5, 8, 8), "static": torch.randn(1, 2, 1, 8, 8)}
     with torch.no_grad():
-        out = m(
-            x["noise"].to(DEVICE),
-            torch.tensor([0.5], device=DEVICE),
-            metadata=None,
-            cond=x["cond"].to(DEVICE),
-            static=x["static"].to(DEVICE),
-        )
-    assert tuple((out if torch.is_tensor(out) else out[0]).shape[-2:]) == (8, 8)
+        out = m(x["noise"], torch.tensor([0.5]), metadata=None, cond=x["cond"], static=x["static"])
+    assert tuple(out.shape[-2:]) == (8, 8)
+
+
+def test_set_rope_spatial_coords_replaces_positions_and_keeps_time():
+    """Real token positions: a common shift of every stream changes no relative rotation, so the output is
+    unchanged; moving one stream against the other changes it. The temporal sub-block never moves."""
+    torch.manual_seed(0)
+    m = _joint2(zero_init_output=False).eval()
+    with torch.no_grad():
+        for p in m.parameters():
+            p.add_(0.05 * torch.randn_like(p))
+    d_t = default_rope_dims_tyx(m._dim_head)[0]
+    x, t, cond = torch.randn(B, 2, 4, 8, 8), torch.zeros(B), torch.randn(B, 2, 2, 2, 2)
+    cos0 = m.rope_cos.clone()
+    with torch.no_grad():
+        ref = m(x, t, cond=cond)
+        yx = [c[:, 1:] for c in m._stream_coords_3d(physical=True)]
+        m.set_rope_spatial_coords([p + 40.0 for p in yx])
+        assert torch.equal(m.rope_cos[..., :d_t], cos0[..., :d_t]) and not torch.equal(m.rope_cos, cos0)
+        torch.testing.assert_close(m(x, t, cond=cond), ref, atol=2e-4, rtol=1e-3)
+        m.set_rope_spatial_coords([yx[0], yx[1] + 5.0])
+        assert not torch.allclose(m(x, t, cond=cond), ref, atol=1e-3)
+    with pytest.raises(ValueError):
+        m.set_rope_spatial_coords(yx[:1])

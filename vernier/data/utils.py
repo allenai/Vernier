@@ -1,13 +1,10 @@
-"""Cross-module utility shims for `vernier.data`.
+"""Shared helpers of `vernier.data`.
 
-Two clusters of helpers:
-
-* Lightweight shims (`GeoSlice`, `array_to_tensor`, `lazy_import`) used by the
-  data pipeline (`dataset.py`, `sampler.py`). No heavy imports at module load.
-* Cartopy-backed viz helpers (`hrrr_lcc_cartopy`, `add_boundaries`, ESRI tile
-  provider + `add_hillshade`) shared between `station_sampling.py` and
-  `benchmark/benchmark_loader.py`. Cartopy is imported lazily *inside* each function so
-  importing this module stays cheap for the non-viz code paths.
+* Lightweight shims (`GeoSlice`, `array_to_tensor`, `lazy_import`, `_descent_to_geoslice`) used by the
+  data pipeline. No heavy imports at module load.
+* The sample-figure renderer (`_render_sample`) and its cartopy-backed helpers (`hrrr_lcc_cartopy`,
+  `add_boundaries`, the ESRI tile provider + `add_hillshade`). Cartopy and matplotlib are imported
+  lazily *inside* each function so importing this module stays cheap for the non-viz code paths.
 """
 
 from __future__ import annotations
@@ -22,7 +19,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
-# Spatiotemporal slice used by GeoDataset / GeoSampler. A 3-tuple
+# Spatiotemporal slice used by GeoDataset. A 3-tuple
 # (x_slice, y_slice, t_slice) is the canonical form; a bare slice is
 # accepted by GeoDataset._disambiguate_slice and broadcast.
 GeoSlice = tuple[slice, slice, slice] | tuple[slice, ...] | slice
@@ -38,19 +35,18 @@ def array_to_tensor(arr: Any) -> Tensor:
 
 
 def lazy_import(name: str):
-    """Import a module only when first called, mirroring TorchGeo's helper.
+    """Import a module only when first called.
 
-    Used to defer optional heavy imports (rioxarray, xarray, tqdm,
-    timezonefinder) so module-import time stays low and missing optional
-    deps don't break unrelated codepaths.
+    Used to defer optional heavy imports (rioxarray, xarray) so module-import
+    time stays low and missing optional deps don't break unrelated codepaths.
     """
     return importlib.import_module(name)
 
 
 # =============================================================================
-# Viz helpers — shared between `station_sampling.py` and `benchmark/benchmark_loader.py`.
+# Viz helpers.
 # Cartopy is imported lazily *inside* each function so importing utils.py
-# stays cheap for hot-path callers (dataset.py, sampler.py).
+# stays cheap for hot-path callers (dataset.py).
 # =============================================================================
 
 # Public ESRI ArcGIS REST tile endpoints — no API key required. World_Hillshade
@@ -211,44 +207,6 @@ def normalise_rgb(channels: list[np.ndarray]) -> np.ndarray:
     return np.stack(out, axis=-1)
 
 
-def compute_key_extents(
-    query: GeoSlice,
-    dataset: Any,
-    key_to_ds_name: dict[str, str] | None = None,
-    matroshka: dict[str, float] | None = None,
-) -> dict[str, tuple[float, float, float, float]]:
-    """Map each top-level sample key → ``(xmin, xmax, ymin, ymax)`` physical extent
-    in the dataset's CRS, accounting for per-child ``matroshka`` query expansion
-    (centroid-preserving, mirrors :py:meth:`MetaZarrDataset._expand_query`).
-
-    Used by alignment-verification viz to place each stream's ``imshow`` at its
-    *own* physical extent while a shared ``ax.set_extent`` keeps the cartopy
-    boundary overlays anchored to a single base view.
-
-    ``matroshka`` defaults to ``dataset.matroshka``. ``key_to_ds_name`` defaults
-    to auto-discovery via each child's ``.data_vars``; pass it explicitly for
-    children (e.g. ``StationDataset``) whose output keys are rewritten by a
-    transform after the dataset emits them.
-    """
-    if matroshka is None:
-        matroshka = getattr(dataset, "matroshka", {})
-    if isinstance(query, slice):
-        raise TypeError("compute_key_extents requires a tuple GeoSlice, not a bare slice")
-    x_slice, y_slice = query[0], query[1]
-    xmin, xmax = min(x_slice.start, x_slice.stop), max(x_slice.start, x_slice.stop)
-    ymin, ymax = min(y_slice.start, y_slice.stop), max(y_slice.start, y_slice.stop)
-    x_center, y_center = (xmin + xmax) / 2, (ymin + ymax) / 2
-    if key_to_ds_name is None:
-        key_to_ds_name = {k: name for name, ds in dataset.datasets.items() for k in getattr(ds, "data_vars", {})}
-    extents: dict[str, tuple[float, float, float, float]] = {}
-    for k, ds_name in key_to_ds_name.items():
-        mult = matroshka.get(ds_name, 1.0)
-        x_half = (xmax - xmin) / 2 * mult
-        y_half = (ymax - ymin) / 2 * mult
-        extents[k] = (x_center - x_half, x_center + x_half, y_center - y_half, y_center + y_half)
-    return extents
-
-
 def centered_extent(cx: float, cy: float, side_m: float) -> tuple[float, float, float, float]:
     """Square ``(xmin, xmax, ymin, ymax)`` of side ``side_m`` centred on ``(cx, cy)``.
 
@@ -301,14 +259,12 @@ def upsample_to(arr: np.ndarray, target_shape: tuple[int, int], order: int = 0) 
 
 
 def _descent_to_geoslice(trace: dict, half_width_m: float) -> GeoSlice:
-    """Trajectory ``trace`` (from a ``StationSampler`` or ``PatchSampler``) → a
-    ``(x, y, t)`` GeoSlice: a ``half_width_m`` square around the projected centroid
-    over the time window.
+    """A sampling ``trace`` → a ``(x, y, t)`` GeoSlice: a ``half_width_m`` square around the
+    projected centroid (``coord_proj``) over the time window (``ts_window``).
 
-    If the trace carries ``lead_hour`` + ``init_time`` (``PatchSampler``,
-    forecast→analysis), they are packed into the time-slice ``step`` so a
-    ``ForecastZarrDataset`` can address ``(init, lead)``. The step is otherwise
-    ``None`` and ignored by every other dataset — the station path is unchanged."""
+    The trace's ``lead_hour`` + ``init_time`` are packed into the time-slice ``step`` so a
+    ``ForecastZarrDataset`` can address ``(init, lead)``; a trace without a lead leaves the step
+    ``None``. Every other dataset ignores the step."""
     cx, cy = float(trace["coord_proj"][0]), float(trace["coord_proj"][1])
     ts = trace["ts_window"]
     lead = trace.get("lead_hour")
@@ -557,7 +513,7 @@ def _render_sample(
       query window then over-states the rendered area and misregisters the
       overlays (most visibly on high-res AEF). Takes precedence over
       ``key_extents``.
-    * ``key_extents`` (from :func:`compute_key_extents`) — place each stream's
+    * ``key_extents`` (``{key: (xmin, xmax, ymin, ymax)}``) — place each stream's
       ``imshow`` at its own physical extent (matroshka-aware) while the cartopy
       view stays anchored to the base query extent. Correct for RAW, un-cropped
       alignment-check viz.
@@ -668,7 +624,7 @@ def _render_sample(
     # RAPSD row (log-log spectra) sits directly below the generated row; needs the
     # generated (dense) field to have a spectrum to plot.
     show_rapsd = rapsd and gen is not None
-    # per-sample phase/amplitude band profile (gen vs dense sims, wiki/evals.md): needs the
+    # per-sample phase/amplitude band profile (gen vs dense sims): needs the
     # RAPSD row's inputs + a sims target + a crop big enough for 4 octaves (>32 px)
     show_bands = show_rapsd and gen is not None and sims is not None and bool(sims_vars) and min(gen.shape[-2:]) > 32
     # Row layout: HRRR | stations | [mean μ] | generated | [RAPSD] | [bands] | [static].
@@ -1318,7 +1274,7 @@ def _render_sample(
 
         # Per-sample PHASE/AMPLITUDE band profile (generated vs dense sim, this crop only):
         # the sample-level twin of the split-pooled val/sims/<v>/<band>/{corr,amp_ratio}
-        # metrics (wiki/evals.md). corr (left axis) = placement per octave; amp_ratio
+        # metrics. corr (left axis) = placement per octave; amp_ratio
         # (right axis, log) = energy per octave. NB per-sample fine-band corr is noisy —
         # the pooled val metrics are the truth; these panels are the eyeball drill-down.
         if show_bands and sims_arr is not None and sims_vars:
@@ -1534,7 +1490,6 @@ __all__ = [
     "add_hillshade",
     "normalise_rgb",
     "upsample_to",
-    "compute_key_extents",
     "centered_extent",
     "viz_footprint_m",
     "_descent_to_geoslice",

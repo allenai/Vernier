@@ -5,7 +5,7 @@ import pytest
 import torch
 
 from vernier.data.derived import append_derived_fields, prediction_derived_variables
-from vernier.derived_metrics import derived_dense_metric_sums, derived_metric_sums
+from vernier.derived_metrics import derived_metric_sums
 from vernier.metrics import crps_fair_map, fineband_energy
 from vernier.phys_viz import derived_sample_fields, phys_sample_color_scales
 from vernier.train import _combine_val_metrics
@@ -157,17 +157,6 @@ def test_count_pooling_lead_time_and_test_namespace():
     assert "test_ens_mean/wind_speed/mae" in test
     assert test["test_ens/wind_speed/skill/an"] == out["val_ens/wind_speed/skill/an"]
     assert test["test_ens_mean/wind_speed/semantics_version"] == 2
-
-
-def test_dense_reference_crps_and_bands():
-    members, y, m = fields(40)
-    out = derived_dense_metric_sums(members, y, m, VARS)
-    cp = crps_fair_map(torch.stack([p.norm(dim=1) for p in members]), y.norm(dim=1))
-    assert out["val_sims/wind_speed/crps"] == pytest.approx((float(cp.sum()), cp.numel()))
-    assert "val_sims/wind_speed/band5/_pr" in out
-    m[..., 0] = False
-    out = derived_dense_metric_sums(members, y, m, VARS)
-    assert not any("/band" in key for key in out)
 
 
 def test_unequal_batch_pooling_matches_concatenated_cases():
