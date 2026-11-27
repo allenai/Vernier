@@ -1,0 +1,152 @@
+# SOLVER NOTE (2026-10-19): rows marked `solve: fastpoisson` hold the latest CONVERGED-round constants
+# (conus/144px mass, fsmom2, fsmom4, fsmom6, fsmom8 = prior_catalog wind/*_err_v2k6: the 2026-10-19 ROUND-3
+# error-only fits on the fast-Poisson CG to tol 1e-4, end-of-fit iterate, main f0cee44 (PR #84; on main as
+# 2aa709f via PR #85), v2 stations on the installed madis-isd-v2 K=6 QC set; the 2026-10-14 v1-station fits
+# stay in wind/*_err_conv and the round-1/2 v2 fits in wind/*_err_v2 / *_err_v2cut; stab_k/stab_alpha_k were NOT refit
+# and keep the earlier values — every phys_mean recipe runs stability off). Every row WITHOUT `solve` was
+# fitted on the truncated jacobi@200 solve. A converged row keeps its jacobi@200 constants under
+# `jacobi200:`, and "auto" resolves by the RUN's solve: a jacobi@200 run (e.g. rescoring an old run whose
+# cfg.yaml has no proj3d_precond) gets the jacobi200 constants it trained with; a fastpoisson run gets the
+# converged ones. train.py warns when no row matches the run's solve.
+# Calibrated-scalar PIN REGISTRY for the wind prior (wiki/prior.md).
+#
+# The four solve scalars {h_b, H0, rough_gamma, proj3d_alpha} are MODE-dependent, not
+# just geometry-dependent (2026-08-15 240px mode-x-alpha study): mass-only compensates for
+# missing transport with high alpha, the full stack fits a shallower/rougher column, etc.
+# Pinning one scalar set in a preset therefore mis-calibrates every other mode.
+#
+# This file is the single source of truth. A preset opts in per scalar by setting the
+# value to the string "auto" (see configs/prior_terrain_conus.yaml); build_prior_spec then
+# selects the row matching (region, target_res_px, momentum mode) and logs the choice.
+# An explicit numeric value always wins over the registry; a missing row is a HARD error.
+#
+# Mode key = momentum signature:
+#   mass    momentum_iters=0
+#   momN    momentum_iters=N, central scheme, no drag, no visc
+#   fsmomN  momentum_iters=N, scheme=upwind, drag > 0  (the full stack). NB neither
+#           momentum_tol nor momentum_visc is part of the key: tol never fires on mixed
+#           batches, and viscosity was retired 2026-08-17 after measuring null, so
+#           visc=0.2 and visc=0 map to the SAME fsmom row.
+#
+# proj3d_alpha rows are the FITTED values; alpha is an operating choice (amplitude dial) —
+# the 240px mode-x-alpha matrix prices deviations (skill monotone-down, S steep, in alpha).
+#
+# Provenance (all rows): CONUS checkerboard train split, 600 Adam steps x batch 8,
+# lambda-struct 0.3, proj3d_iters=200/tol=1e-4 (the official solve depth), best-EMA
+# checkpoint, EMA-warmup-fixed calibrate_prior.py, 2026-08-15. Holdout = 20 fresh batches.
+# NB the mass/momN holdouts below are still the original fits (drag is off in those modes,
+# so the depth fix does not touch them). The fsmom* holdouts listed here are SUPERSEDED by
+# the 2026-08-18 refit recorded further down — see that block for the shipped numbers.
+#   mass    01M03C1TV61SJMP1RD1MTFZHE1  holdout +0.094
+#   mom2    01M03C1TRKVFH61PSDDX9Y1QXC  holdout +0.150
+#   mom4    01M03C1SFBKJ14FJ4WYW5P292B  holdout +0.181
+#   fsmom2  01M03KWF45QN2NX60NDH71S6AY  holdout +0.201
+#   fsmom4  01M03D2FHQFNBHZGDJNYDBSJH3  holdout +0.258
+#   fsmom8  01M03C1SAAZAC9RRFEAEYTMXK3  holdout +0.317
+
+# STABILITY TERMS stab_k / stab_alpha_k: per-mode values from the six night-restricted
+# refits (2026-08-16, --freeze-wind --fit-stability --fit-stab-alpha, best-EMA, night
+# holdout). Every mode re-derived the old master pins (stab_k 0.28-0.32 around 0.2976,
+# stab_alpha_k 0.39-0.42 around 0.4256) and the night-holdout ablation is null (+-0.005)
+# — the terms are validated-and-inert; the per-mode values are recorded for exactness.
+#   mass 01M05W3164RQKZ7TW1TRJ8B5B5 · mom2 01M05W318FQ1HMKS0MXH765MA5
+#   mom4 01M05W31BJEAB1PMPK1H9THAAC · fsmom2 01M05W309X06YWKJ08QTFTCP8Z
+#   fsmom4 01M05W300WZ2BMAPXVMYYQV0CD · fsmom8 01M05W301CJG76DBY2JYX39ZMZ
+
+# DRAG-DEPTH NOTE (2026-08-17): the fsmom* rows were fitted with dL/dh_b flowing only
+# through the roughness path (the drag term's h_b was detached — first by accident via
+# float(), now by design — the drag depth no longer reads h_b at all). That objective:
+# momentum_drag and 1/h_b are exactly collinear inside the drag term, and a coupled fit
+# slides h_b to the box floor (219.7 -> ~49 measured) to buy drag, wrecking the roughness
+# blend. These rows therefore stand; the 2026-08-17 "gradfix" refits are REJECTED.
+
+# DRAG DEPTH (2026-08-17): these rows were fitted with momentum_drag=2 over an h_b-deep
+# (~216 m) drag layer. The sink physically belongs on the sigma LAYER-0 surface layer:
+# a depth sweep at fixed pins plateaus at 10 m (x8: 20m +0.480, 10m +0.506, 8m +0.505) and
+# the stratified gain concentrates in rough-fetch (+0.173 -> +0.571) and flat (+0.141 ->
+# +0.590) — the drag mechanism's home, not an even smoothing lift. Recipes now ship
+# momentum_drag_h=10 with momentum_drag=1.
+#
+# REFIT AT THE SHIPPED PHYSICS — FINAL (2026-08-18).
+# The fsmom* rows above were REFITTED at the shipped configuration (momentum_drag=1 over
+# momentum_drag_h=10 m, momentum_visc=0, upwind, tol 0.01, proj3d_iters=200), 600 Adam
+# steps x batch 8, lambda-struct 0.3, best-EMA, CONUS 240px train split. This closes the
+# stale-depth gap: every row is now fitted under exactly the physics the recipes ship.
+# NO FURTHER REFIT IS PLANNED — the two moving targets (drag depth, viscosity) are both
+# measured and frozen, so the parameters and the physics are finally in sync.
+#   fsmom2  01M09CY9FEEW948CJAYFMM46DP  holdout +0.312  best-EMA @ step 394
+#   fsmom4  01M09CY9589BP9V4EYZ4QB1Q29  holdout +0.412  best-EMA @ step 394
+#   fsmom8  01M09CY95X29DX6PKEG8KY7X9R  holdout +0.486  best-EMA @ step 394
+# ACCEPTED on val (01M09PBYWYKK0S6EKCVDYJBCAC + 01M09RN360KGWCKKKD93AYH7CA, CONUS 240 val,
+# 480 samples, old and new pins as variants of the SAME job so the ruler is identical):
+#   fsmom2  +0.383 -> +0.385  (+0.002, noise)   S 0.49/0.72/0.81  corr .25/.32/.43
+#   fsmom4  +0.478 -> +0.486  (+0.008)          S 0.26/0.47/0.59  corr .21/.30/.43
+#   fsmom8  +0.506 -> +0.539  (+0.033)          S 0.12/0.32/0.49  corr .18/.29/.43
+# The x8 gain is a TRADE, not a uniform lift: windward +0.321->+0.404 and lee +0.573->+0.609,
+# against rough-fetch +0.570->+0.558 and flat +0.590->+0.573 — halving gamma costs skill exactly
+# where roughness physics lives and the reallocated amplitude more than repays it on terrain.
+# Viscosity re-verified null AT THE REFITTED x8 optimum (+0.539 with visc=0 and visc=0.2, every
+# stratum equal to 3 decimals) — the retirement now holds at two independent calibration points.
+# Pre-refit rows (fitted at drag=2 over h_b~216 m, visc=0.2) kept for one-line revert:
+#   fsmom2: {h_b: 219.7, H0: 3544.0, rough_gamma: 0.9334, proj3d_alpha: 0.2983, stab_k: 0.2933, stab_alpha_k: 0.4139}
+#   fsmom4: {h_b: 222.0, H0: 2112.0, rough_gamma: 0.9629, proj3d_alpha: 0.2913, stab_k: 0.2951, stab_alpha_k: 0.4158}
+#   fsmom8: {h_b: 216.4, H0: 1334.0, rough_gamma: 0.9387, proj3d_alpha: 0.2886, stab_k: 0.3112, stab_alpha_k: 0.4239}
+# The refit moves are large, consistent, and physically legible: the deeper the momentum
+# stack, the flatter the fitted roughness column (h_b 220->202->182->139, gamma 0.93->0.84
+# ->0.77->0.55) and the more amplitude is carried by proj3d_alpha (0.30->0.31->0.39->0.59).
+# Corrected 10 m drag is ~20x stronger, so the stack damps harder and the fit buys the
+# amplitude back on the dial instead of through a deep rough column. All three converged
+# to INTERIOR optima. Measured position in each scalar's own geometric box (0 = floor,
+# 1 = ceiling): proj3d_alpha 0.29/0.35/0.45 in (0.1, 5.0), rough_gamma 0.83/0.80/0.70 in
+# (0.05, 1.5), h_b 0.83/0.78/0.67 in (30, 300), H0 0.90/0.71/0.51 in (500, 5000). The
+# closest approach to any edge is fsmom2's H0 at 0.90. Unlike the
+# rejected 2026-08-17 coupled "gradfix" refits, which pinned h_b to the box floor.
+#
+# ROUGHNESS IS DYING IN THE DEEP STACK — read this before touching gamma. The holdout
+# roughness ablation (gamma->0) at the REFITTED pins: fsmom2 +0.312 vs +0.298 (worth
+# +0.014), fsmom4 +0.412 vs +0.406 (+0.006), fsmom8 +0.486 vs +0.486 (+0.000, and the raw
+# MSE is a hair BETTER without it). At x8 the log-profile re-descent contributes nothing
+# measurable: momentum transport has taken over shaping the near-surface field. x8's
+# gamma=0.5459 is therefore a weakly-identified parameter, not a physical measurement.
+#
+# VISCOSITY RETIRED (2026-08-17): rows were fitted with momentum_visc=0.2, but an on/off
+# A/B at the corrected drag depth shows it is null at BOTH depths (x2 +0.384 vs +0.383,
+# x8 +0.506 vs +0.506, every stratum within 0.002) — the earlier "pays at convergence"
+# result was Smagorinsky standing in for a 20x-too-weak drag. Recipes now ship visc=0.
+# The scalars below are unaffected (visc was ~inert at the fitted point either way).
+
+conus:
+  240px: &conus_240px
+    mass:   {h_b: 187.2, H0: 3774.0, rough_gamma: 0.6541, proj3d_alpha: 0.7144, stab_k: 0.3206, stab_alpha_k: 0.4107}
+    mom2:   {h_b: 189.7, H0: 3906.0, rough_gamma: 0.6985, proj3d_alpha: 0.3787, stab_k: 0.305, stab_alpha_k: 0.4079}
+    mom4:   {h_b: 187.3, H0: 3769.0, rough_gamma: 0.6928, proj3d_alpha: 0.4368, stab_k: 0.2807, stab_alpha_k: 0.386}
+    fsmom2: {h_b: 201.8, H0: 4012.0, rough_gamma: 0.8438, proj3d_alpha: 0.3116, stab_k: 0.2933, stab_alpha_k: 0.4139}
+    fsmom4: {h_b: 182.5, H0: 2567.0, rough_gamma: 0.7710, proj3d_alpha: 0.3863, stab_k: 0.2951, stab_alpha_k: 0.4158}
+    fsmom6: {h_b: 160.8, H0: 2087.0, rough_gamma: 0.6585, proj3d_alpha: 0.4884, stab_k: 0.3032, stab_alpha_k: 0.4199, init_only: true}  # INIT ONLY (2026-10-13): fsmom4/fsmom8 midpoint, the starting point of its first fit — use the converged catalog fit
+    fsmom8: {h_b: 139.0, H0: 1607.0, rough_gamma: 0.5459, proj3d_alpha: 0.5905, stab_k: 0.3112, stab_alpha_k: 0.4239}
+    # 2026-10-19 layered momentum modes, INIT ONLY (see the 144px block): the mass / fsmom6 starting points
+    mdrag6: {h_b: 187.2, H0: 3774.0, rough_gamma: 0.6541, proj3d_alpha: 0.7144, stab_k: 0.3206, stab_alpha_k: 0.4107, init_only: true}
+    lfsmom6: {h_b: 160.8, H0: 2087.0, rough_gamma: 0.6585, proj3d_alpha: 0.4884, stab_k: 0.3032, stab_alpha_k: 0.4199, init_only: true}
+    # 2026-10-20 layered round-count ladder (lfsmom2/4/8): INIT ONLY, the same start as lfsmom6 so the refits differ only in rounds
+    lfsmom2: {h_b: 160.8, H0: 2087.0, rough_gamma: 0.6585, proj3d_alpha: 0.4884, stab_k: 0.3032, stab_alpha_k: 0.4199, init_only: true}
+    lfsmom4: {h_b: 160.8, H0: 2087.0, rough_gamma: 0.6585, proj3d_alpha: 0.4884, stab_k: 0.3032, stab_alpha_k: 0.4199, init_only: true}
+    lfsmom8: {h_b: 160.8, H0: 2087.0, rough_gamma: 0.6585, proj3d_alpha: 0.4884, stab_k: 0.3032, stab_alpha_k: 0.4199, init_only: true}
+  144px:
+    mass:   {h_b: 240.3, H0: 1994.0, rough_gamma: 0.941, proj3d_alpha: 0.5537, stab_k: 0.3206, stab_alpha_k: 0.4107, solve: fastpoisson, jacobi200: {h_b: 187.2, H0: 3774.0, rough_gamma: 0.6541, proj3d_alpha: 0.7144}}
+    mom2:   {h_b: 189.7, H0: 3906.0, rough_gamma: 0.6985, proj3d_alpha: 0.3787, stab_k: 0.305, stab_alpha_k: 0.4079}
+    mom4:   {h_b: 187.3, H0: 3769.0, rough_gamma: 0.6928, proj3d_alpha: 0.4368, stab_k: 0.2807, stab_alpha_k: 0.386}
+    fsmom2: {h_b: 189.8, H0: 513.3, rough_gamma: 1.104, proj3d_alpha: 0.1597, stab_k: 0.2933, stab_alpha_k: 0.4139, solve: fastpoisson, jacobi200: {h_b: 202.3, H0: 3950.0, rough_gamma: 0.8565, proj3d_alpha: 0.2964}}
+    fsmom4: {h_b: 161.1, H0: 506.8, rough_gamma: 0.9686, proj3d_alpha: 0.241, stab_k: 0.2951, stab_alpha_k: 0.4158, solve: fastpoisson, jacobi200: {h_b: 182.5, H0: 2567.0, rough_gamma: 0.7710, proj3d_alpha: 0.3863}}
+    fsmom6: {h_b: 147.3, H0: 620.3, rough_gamma: 0.7394, proj3d_alpha: 0.4443, stab_k: 0.3032, stab_alpha_k: 0.4199, solve: fastpoisson, jacobi200: {h_b: 160.8, H0: 2087.0, rough_gamma: 0.6585, proj3d_alpha: 0.4884, init_only: true}}
+    fsmom8: {h_b: 125.7, H0: 605.6, rough_gamma: 0.4799, proj3d_alpha: 0.7049, stab_k: 0.3112, stab_alpha_k: 0.4239, solve: fastpoisson, jacobi200: {h_b: 139.0, H0: 1607.0, rough_gamma: 0.5459, proj3d_alpha: 0.5905}}
+    # 2026-10-19 LAYERED momentum modes (momentum_layers=true: the 3D column is carried between rounds; the
+    # surface-only fsmom loop re-projects a projected surface field, which is not idempotent on terrain).
+    # INIT ONLY: fit them (scripts/calibrate_prior.py, phys_head.solver=<mode>) before use.
+    #   mdrag6  = mass solve + 6 layered DRAG-ONLY rounds (no advection), starts from the mass constants
+    #   lfsmom6 = fsmom6 (upwind advection + drag) on the layered loop, starts from the fsmom6 constants
+    mdrag6: {h_b: 240.3, H0: 1994.0, rough_gamma: 0.941, proj3d_alpha: 0.5537, stab_k: 0.3206, stab_alpha_k: 0.4107, solve: fastpoisson, init_only: true}
+    lfsmom6: {h_b: 147.3, H0: 620.3, rough_gamma: 0.7394, proj3d_alpha: 0.4443, stab_k: 0.3032, stab_alpha_k: 0.4199, solve: fastpoisson, init_only: true}
+    # 2026-10-20 layered round-count ladder (lfsmom2/4/8): INIT ONLY, the same start as lfsmom6 so the refits differ only in rounds
+    lfsmom2: {h_b: 147.3, H0: 620.3, rough_gamma: 0.7394, proj3d_alpha: 0.4443, stab_k: 0.3032, stab_alpha_k: 0.4199, solve: fastpoisson, init_only: true}
+    lfsmom4: {h_b: 147.3, H0: 620.3, rough_gamma: 0.7394, proj3d_alpha: 0.4443, stab_k: 0.3032, stab_alpha_k: 0.4199, solve: fastpoisson, init_only: true}
+    lfsmom8: {h_b: 147.3, H0: 620.3, rough_gamma: 0.7394, proj3d_alpha: 0.4443, stab_k: 0.3032, stab_alpha_k: 0.4199, solve: fastpoisson, init_only: true}

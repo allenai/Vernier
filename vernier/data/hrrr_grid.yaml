@@ -1,0 +1,59 @@
+source_file: /weka/dfive/weather/HRRR_analysis/hrrr.20150321/conus/hrrr.t00z.wrfsfcf00.grib2
+grid_type: lambert
+shape:
+  nx: 1799
+  ny: 1059
+resolution_m:
+  dx: 3000.0
+  dy: 3000.0
+crs:
+  name: HRRR Lambert Conformal Conic (spherical earth)
+  proj4: +proj=lcc +lat_0=38.5 +lon_0=-97.5 +lat_1=38.5 +lat_2=38.5 +x_0=0 +y_0=0
+    +R=6371229 +units=m +no_defs +type=crs
+  wkt: PROJCRS["unknown",BASEGEOGCRS["unknown",DATUM["unknown",ELLIPSOID["unknown",6371229,0,LENGTHUNIT["metre",1,ID["EPSG",9001]]]],PRIMEM["Greenwich",0,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8901]]],CONVERSION["unknown",METHOD["Lambert
+    Conic Conformal (2SP)",ID["EPSG",9802]],PARAMETER["Latitude of false origin",38.5,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8821]],PARAMETER["Longitude
+    of false origin",-97.5,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8822]],PARAMETER["Latitude
+    of 1st standard parallel",38.5,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8823]],PARAMETER["Latitude
+    of 2nd standard parallel",38.5,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8824]],PARAMETER["Easting
+    at false origin",0,LENGTHUNIT["metre",1],ID["EPSG",8826]],PARAMETER["Northing
+    at false origin",0,LENGTHUNIT["metre",1],ID["EPSG",8827]]],CS[Cartesian,2],AXIS["(E)",east,ORDER[1],LENGTHUNIT["metre",1,ID["EPSG",9001]]],AXIS["(N)",north,ORDER[2],LENGTHUNIT["metre",1,ID["EPSG",9001]]]]
+  earth_shape_code: 6
+  earth_radius_m: 6371229
+  parameters:
+    lat_1_deg: 38.5
+    lat_2_deg: 38.5
+    lat_origin_deg: 38.5
+    lon_origin_deg: -97.5
+# first_grid_point_deg: the GRIB La1/Lo1 of cell (0, 0) at full GRIB precision (1e-6 deg).
+# extent.projected_m: the cell EDGES of the 1799 x 1059 grid (x_min/y_min = cell-0 centre - dx/2), the
+#   projection of the first grid point on the GRIB sphere (R=6371229) minus half a cell.
+#   2026-10-14: x_min/y_min corrected. They were built from the rounded first point (21.138, -122.72),
+#   which put x_min 53.08 m west of the true corner (y_min 0.08 m north); every bound moved by
+#   (+53.08, -0.08) m. The HRRR stores' x/y (fix_hrrr_coords / gridded_convert2zarr, from the GRIB
+#   attrs) were always exact; the yaml now matches them. tests/data/test_grid_lattice.py pins it.
+#   The 100 m stores built from the old extent sit on its lattice (wwm/data/grid_lattice.py,
+#   wiki/data/grid_registration.md).
+# fine_lattice: THE 100 m lattice of every fine store, the station raster and each fine child's cut
+#   (grid_registration: lattice; wwm/data/grid_lattice.py Lattice.fine). Cell edges at
+#   (x_edge + 100 i, y_edge + 100 j) = the pre-2026-10-14 extent corner (53.08 m west / 0.08 m north of
+#   the true HRRR corner above). Terrain, WindNinja and ECOSTRESS were built on it, so it is anchored
+#   there (option D, 2026-10-16) instead of on the exact HRRR refinement: WindNinja / ECOSTRESS stay
+#   bit-exact. HRRR itself is placed by coordinates (register_coarse) and does not need to nest.
+fine_lattice:
+  res_m: 100.0
+  x_edge: -2699073.2235329337
+  y_edge: -1588806.069441363
+first_grid_point_deg:
+  lat: 21.138123
+  lon: -122.719528
+extent:
+  projected_m:
+    x_min: -2699020.142521932
+    x_max: 2697979.857478068
+    y_min: -1588806.1525566643
+    y_max: 1588193.8474433357
+  geographic_envelope_deg:
+    lon_min: -134.1214279328015
+    lon_max: -60.89124453160659
+    lat_min: 21.122192719272253
+    lat_max: 52.628703069525315

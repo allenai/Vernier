@@ -1,0 +1,3 @@
+# CONUS terrestrial mask, kept file-backed instead of an inline bbox.
+roi_file: assets/conus_terrestrial_25km_edge-25km.geojson
+roi_crs: EPSG:4326

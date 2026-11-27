@@ -1,0 +1,866 @@
+# Vernier-Prob (global noise) on all CONUS stations. Warm start: init_weights=<vernier_det_operational run>/final.pt.
+# Data: the materialized release (release.path, or the VERNIER_RELEASE environment variable).
+release:
+  path: ${oc.env:VERNIER_RELEASE,null}
+  group: operational
+backbone_dim: 512
+patch_size: 8
+num_blocks: 8
+num_heads: 16
+bottleneck_dim: null
+model:
+  pos_embed_type: rope_phys2d_1d
+  attention_type: joint_space_time
+  rope_norm: primary
+  rope_calibration: fixed
+  rope_theta: 10000.0
+  rope_temporal_anchor: centre
+  rope_static_temporal: centre
+  _target_: vernier.models.fgn.FGNEarthDiT
+  conditionals_attention: joint
+  qk_norm: false
+  qk_norm_type: null
+  inputs:
+    xt:
+      _target_: vernier.models.earthdit.InputConfig
+      size: ${sizes.xt_size}
+      resolution:
+      - 1
+      - 1
+      - 1
+    terrain:
+      _target_: vernier.models.earthdit.InputConfig
+      size: ${sizes.terrain_size}
+      resolution:
+      - 1
+      - 1
+      - 1
+    hrrr:
+      _target_: vernier.models.earthdit.InputConfig
+      size: ${sizes.hrrr_size}
+      resolution:
+      - 1
+      - 30
+      - 30
+    hrrr_cond:
+      _target_: vernier.models.earthdit.InputConfig
+      size: ${sizes.hrrr_cond_size}
+      resolution:
+      - 1
+      - 30
+      - 30
+    aef:
+      _target_: vernier.models.earthdit.InputConfig
+      size: ${sizes.aef_size}
+      resolution:
+      - 1
+      - 1
+      - 1
+  nodes:
+    patchify_0:
+      type: patchify
+      inputs:
+      - xt
+      dim: ${dims.xt}
+      patch:
+      - 1
+      - ${patch_size}
+      - ${patch_size}
+      conv_type: 3d
+    patchify_1:
+      type: patchify
+      inputs:
+      - terrain
+      dim: ${dims.terrain}
+      patch:
+      - 1
+      - ${patch_size}
+      - ${patch_size}
+      conv_type: 2d
+    patchify_2:
+      type: patchify
+      inputs:
+      - hrrr
+      dim: ${dims.hrrr}
+      patch:
+      - 1
+      - 1
+      - 1
+      conv_type: 3d
+    patchify_3:
+      type: patchify
+      inputs:
+      - hrrr_cond
+      dim: ${dims.hrrr_cond}
+      patch:
+      - 1
+      - 1
+      - 1
+      conv_type: 3d
+    patchify_5:
+      type: patchify
+      inputs:
+      - aef
+      dim: ${dims.aef}
+      patch:
+      - 1
+      - ${patch_size}
+      - ${patch_size}
+      conv_type: 2d
+  streams:
+  - patchify_0
+  - patchify_1
+  - patchify_2
+  - patchify_3
+  - patchify_5
+  outputs:
+  - stream_idx: 0
+    out_channels: ${output_channels}
+  alibi_time_to_space: 36.0
+  num_blocks: ${num_blocks}
+  num_heads: ${num_heads}
+  bottleneck_dim: ${bottleneck_dim}
+  zero_init_output: true
+  adaln_embedder:
+    _target_: vernier.models.embed.AdaLNEmbedder
+    embedder_list:
+    - _target_: vernier.models.embed.TimestepEmbedder
+      dim: 64
+    - _target_: vernier.models.embed.TimeOfDayEmbedder
+      dim: 64
+      keys: hour
+    - _target_: vernier.models.embed.SolarInsolationEmbedder
+      dim: 64
+      keys:
+      - lat
+      - doy
+    - _target_: vernier.models.embed.LeadHourEmbedder
+      dim: 64
+      keys: lead_hour
+    dim: ${backbone_dim}
+  fuse_terrain_aef: false
+  fgn:
+    deterministic: ${fgn.deterministic}
+    noise_enabled: ${fgn.noise_enabled}
+    dropout: ${fgn.dropout}
+    pert: ${fgn.pert}
+    branch_depth: ${fgn.branch_depth}
+    mode: ${fgn.mode}
+    surface_norm: ${fgn.surface_norm}
+    injection: ${fgn.injection}
+    target_inputs: ${fgn.target_inputs}
+    global_adaln_inputs: ${fgn.global_adaln_inputs}
+    rank: ${fgn.rank}
+    pyramid: ${oc.select:fgn.pyramid,null}
+    surface_inputs: ${fgn.surface_inputs}
+    surface_source: ${oc.select:fgn.surface_source,null}
+  pixel_decoder: null
+  conv_decoder:
+    hidden: 128
+    skip_inputs:
+    - terrain
+    - aef
+    - xt
+    skip_mode: film
+    head: covariate
+    k: 8
+    coarse: token
+    smooth_px: 0
+    prior_gain: false
+    static_bands: 1
+    psi_prior_bands: true
+    token_proj: false
+    token_context: false
+    phi_split: true
+    psi_use_static: false
+    psi_band_sigmas: []
+  input_dropout:
+    aef: 0.3
+output_channels: 4
+sizes:
+  xt_size:
+  - ${output_channels}
+  - ${oc.select:forecast_corrector.target_hours,1}
+  - ${target_res_px}
+  - ${target_res_px}
+  hrrr_size:
+  - ${output_channels}
+  - ${oc.select:forecast_corrector.window_hours,1}
+  - ${hrrr_res_px}
+  - ${hrrr_res_px}
+  terrain_size:
+  - 4
+  - 1
+  - ${target_res_px}
+  - ${target_res_px}
+  hrrr_cond_size:
+  - ${len:${hrrr_cond_vars}}
+  - ${oc.select:forecast_corrector.window_hours,1}
+  - ${oc.select:hrrr_res_px,9}
+  - ${oc.select:hrrr_res_px,9}
+  aef_size:
+  - 64
+  - 1
+  - ${oc.select:target_res_px,256}
+  - ${oc.select:target_res_px,256}
+dims:
+  xt: ${backbone_dim}
+  hrrr: 128
+  terrain: 512
+  hrrr_cond: 128
+  aef: 512
+dataset:
+  _target_: vernier.data.dataset.MetaZarrDataset
+  datasets:
+    hrrr:
+      _target_: vernier.data.dataset.ForecastZarrDataset
+      path: ${release.path}/meta/hrrr_forecast.zarr
+      crs: null
+      chunks: null
+      x_dim: x
+      y_dim: 'y'
+      grid_res_m: 3000.0
+      normalize: true
+      data_vars:
+        lr:
+        - t2m
+        - td
+        - u10
+        - v10
+      name: hrrr_an
+    stations:
+      _target_: vernier.data.dataset.StationDataset
+      mode: dense
+      grid_res_m: 100.0
+      target: true
+      normalize: true
+      variables:
+      - t2m
+      - td
+      - u10
+      - v10
+      dense_keys:
+      - stations_x
+      - stations_mask
+      name: stations
+      stream: xt
+      quality_filters:
+        t2m: 6
+        td: 6
+        u10: 6
+        v10: 6
+      stats_path: stats_madis_isd_v2.json
+    terrain:
+      _target_: vernier.data.dataset.ZarrDataset
+      path: ${release.path}/static/terrain.zarr
+      coord_offset_m:
+      - 0.0
+      - 0.0
+      crs: +proj=lcc +lat_0=38.5 +lon_0=-97.5 +lat_1=38.5 +lat_2=38.5 +x_0=0 +y_0=0
+        +R=6371229 +units=m +no_defs
+      chunks: null
+      x_dim: x
+      y_dim: 'y'
+      grid_res_m: 100.0
+      normalize: true
+      normalize_vars:
+      - elevation
+      data_vars:
+        terrain:
+        - elevation
+        - normal_e_earth
+        - normal_n_earth
+        - normal_up
+      name: terrain
+    aef:
+      _target_: vernier.data.dataset.AEFZarrDataset
+      path: ${release.path}/static/oe64.zarr
+      coord_offset_m:
+      - 0.0
+      - 0.0
+      month_threshold: 8
+      crs: null
+      chunks: null
+      x_dim: x
+      y_dim: 'y'
+      grid_res_m: 100.0
+      data_vars:
+        surf:
+        - embedding
+      name: olmoearth_int8
+      fixed_year: null
+      l2_normalize: false
+    hrrr_cond:
+      _target_: ${..hrrr._target_}
+      path: ${..hrrr.path}
+      crs: null
+      chunks: null
+      x_dim: x
+      y_dim: 'y'
+      grid_res_m: 3000.0
+      normalize: true
+      data_vars:
+        hrrr_cond: ${hrrr_cond_vars}
+      name: hrrr_an
+data:
+  dataset: ${dataset}
+  matroshka: null
+  ref_frame: ${oc.select:forecast_corrector.ref_frame,null}
+  lead_hour_frame: ${oc.select:forecast_corrector.lead_hour,start}
+  zero_streams: []
+  zero_aef: false
+  aef_chunk_cache_gb: 0
+fm:
+  _target_: torchcfm.conditional_flow_matching.ConditionalFlowMatcher
+  sigma: 0.0
+optim:
+  lr: 0.0002
+  weight_decay: 0.01
+  betas:
+  - 0.9
+  - 0.999
+  warmup_steps: 500
+  schedule_start_step: 0
+  schedule: cosine
+  lr_scaling: sqrt
+  base_batch_size: 256
+trainer:
+  max_steps: 10000
+  batch_size: 280
+  num_workers: 12
+  prefetch_factor: 2
+  grad_clip: 1.0
+  operational_metrics: false
+  operational_metrics_every: 200
+  fm_diagnostics: false
+  fm_diagnostics_every: 1
+  grad_skip_factor: 10.0
+  max_nonfinite_steps: 50
+  amp: true
+  stop_at_step: 0
+  repro_dump_steps: 0
+  deterministic: false
+  compile: true
+  best_metric: null
+  save_every: 500
+  ephemeral_save_every: 100
+  val_batches: 100
+checkpoint_selection:
+  prob:
+    direction: min
+    reduction: mean
+    metrics:
+    - val_ens/u10/crps
+    - val_ens/v10/crps
+  det:
+    direction: min
+    reduction: mean
+    metrics:
+    - val/u10/phys/mae
+    - val/v10/phys/mae
+    - val/t2m/phys/mae
+    - val/td/phys/mae
+    baselines:
+    - val_hrrr/u10/phys/mae
+    - val_hrrr/v10/phys/mae
+    - val_hrrr/t2m/phys/mae
+    - val_hrrr/td/phys/mae
+logger:
+  mode: wandb
+  log_every: 50
+  project: vernier
+  entity: eai-ai2
+  tags: []
+  wandb_mode: online
+val:
+  sample: true
+  multi_rank: true
+  use_ema: true
+  ema_decay: 0.99
+  nfe: 100
+  batch_size: 80
+  n_samples: 5000
+  score_center_px: null
+  sampler_alpha: 0.5
+  min_scored_lead: 0
+  seed: 1234
+  sample_batches: 80
+  crps_members: 4
+  energy_normalization: null
+  de_residualize: true
+  denormalize: false
+  image_metrics: true
+  lpips: true
+  lpips_net: alex
+  ms_ssim_levels: null
+  viz_samples: 20
+  viz_from_eval_set: false
+  rapsd: true
+  viz_frames:
+  - 0
+  - 1
+  viz_station_px: 5
+  struct_bands:
+  - - 100
+    - 1000
+  - - 1000
+    - 2000
+  - - 2000
+    - 3000
+  - - 3000
+    - 5000
+  - - 5000
+    - 10000
+  - - 10000
+    - 20400
+  struct_res_m: 0.0
+  spec_diag: true
+  mean_psd: false
+  var_names: ${oc.select:dataset.datasets.stations.variables,[t2m, td, u10, v10]}
+  crop_mode: center
+  zero_streams: null
+  num_workers: 4
+  prefetch_factor: 1
+  spawn_job: false
+  job_gpus: 8
+  inline: true
+  poll_interval_s: 30
+  spawn_timeout_s: 300
+  lead_time:
+    enabled: true
+    log_scalars: false
+  wind_strat:
+    enabled: false
+    axes:
+    - bg
+    - obs
+    min_count: 100
+    ens_mean_beaufort: false
+  twcrps:
+    wind_speed:
+    - 1.6
+  wind_dir:
+    enabled: true
+    min_speed: 1.6
+  thermo_strat:
+    enabled: false
+    axes:
+    - bg
+    - obs
+    min_count: 100
+  terrain_strat:
+    enabled: ${val.spec_diag}
+    min_count: 100
+  landcover_strat:
+    enabled: false
+    min_count: 100
+    radius_px: 5
+  coarsen_m: 0.0
+  trainprox_strat:
+    enabled: false
+    min_count: 100
+    network: false
+  band_skill: false
+  struct_strata: false
+  struct_members: false
+  energy_phys: false
+  imprint2: true
+  progress_dir: null
+  progress_every: 20
+  interp: keys
+  exact_bg: false
+  rescore: null
+  rescore_wandb_id: null
+  rescore_wandb_name: null
+  rescore_ensemble: null
+  twae: null
+  external: null
+  tileset_dir: null
+  keep_roi: null
+  keep_roi_halo_m: null
+  station_export_dir: null
+  station_export_members: true
+  searchlight:
+    enabled: false
+    domain_km: 50.0
+    domain_px: 0
+    fov_px: 0
+    group_px: 64.0
+    physics_mode: tiled
+    physics_tile_px: 0
+    physics_stride: 0
+    physics_blend: interior
+    member_batch: 0
+    amp: false
+    attn_fp32: null
+    conv_chunk_px: 0
+    dense: false
+    registered_rope: nominal
+    tol: 0.0001
+    coarse_tol: 0.002
+    stitched_prior: false
+    report_every: 50
+    max_fallback_frac: 0.01
+  rescore_tag: rescore
+  rescore_step: null
+test:
+  enabled: false
+  sample: ${val.sample}
+  use_ema: ${val.use_ema}
+  nfe: ${val.nfe}
+  batch_size: ${val.batch_size}
+  n_samples: ${val.n_samples}
+  seed: ${val.seed}
+  crps_members: ${val.crps_members}
+  de_residualize: ${val.de_residualize}
+  denormalize: ${val.denormalize}
+  image_metrics: ${val.image_metrics}
+  ms_ssim_levels: ${val.ms_ssim_levels}
+  viz_samples: ${val.viz_samples}
+  rapsd: ${val.rapsd}
+  viz_frames: ${val.viz_frames}
+  viz_station_px: ${val.viz_station_px}
+  var_names: ${val.var_names}
+  crop_mode: ${val.crop_mode}
+  zero_streams: ${val.zero_streams}
+  num_workers: ${val.num_workers}
+  prefetch_factor: ${val.prefetch_factor}
+  lead_time: ${val.lead_time}
+  wind_strat: ${val.wind_strat}
+  thermo_strat: ${val.thermo_strat}
+  terrain_strat: ${val.terrain_strat}
+  wind_dir: ${val.wind_dir}
+lr: 0.0002
+batch_size: 280
+seed: 42
+train_stream_seed: null
+run_name: ''
+load_dir: null
+init_weights: null
+init_weights_allow_pixel_final_modulation: false
+init_weights_attach_pixel_decoder: false
+init_weights_allow_surface_source_swap: false
+mu_ckpt: null
+mu_dim: 512
+wandb_name: null
+log_dir: ${oc.env:VERNIER_RUNS,runs}
+device: null
+k: 3
+region: conus
+eval_split: val
+val_every: 500
+val_schedule: null
+upsample_hrrr: false
+hrrr_registered: true
+hrrr_lift: single_step
+hrrr_wind_frame: earth
+terrain_frame: earth
+grid_registration: lattice
+half_width_m: 14400.0
+target_res_px: 144
+crop_mode: random
+aug:
+  flip_h_p: 0.0
+  flip_v_p: 0.0
+  guarantee_station: false
+  station_dropout_p: 0.0
+  station_dropout_min_keep: 1
+loss_weights:
+  wind_speed: 1.0
+objective: regression
+regression_loss: l1
+target_mode: residual
+residual_mode: bicubic
+cond_upsample_mode: ${residual_mode}
+residual_unsup_fill: zero
+xt_source: stations
+kernel_bw: 0.005
+kernel_coarse: 4
+residual_rbf_terrain_bw: 1.0
+residual_rbf_jitter: 1.0e-06
+enforce_stations: true
+residual_stats_name: const:t2m=3,td=5,u10=2.5,v10=2.5
+joint_mean:
+  enabled: false
+  target: analysis
+  mean_grid: coarse
+  lambda_an: 1.0
+  lambda_stn_mean: 0.0
+  baseline: ema
+  refresh_every: 100
+  an_residual_stats_name: const:t2m=2,td=2.5,u10=1.5,v10=1.5
+forecast_corrector:
+  window_hours: 1
+  ref_frame: last
+  target_hours: 1
+  frame_embed: auto
+  rope_anchor: centre
+  lead_hour: start
+stop_logging_after: 500
+coverage_log_every: 100
+coverage_max_windows: 0
+wn_dropout: 0.0
+phys:
+  weight: 0.0
+  target: prior
+  reduction: l2
+  lam_div: 1.0
+  lam_curl: 1.0
+  warmup_steps: 0
+  t_max: 1.0
+  t_power: 2
+  station_huber_delta: 0.0
+  band_weights:
+  - 0
+  - 1
+  - 1
+  - 1
+  - 1
+div:
+  weight: 0.0
+  warmup_steps: 500
+  pool: 1
+  wn_ref: false
+recon_l1:
+  weight: 0.0
+  warmup_steps: 500
+normals:
+  t_power: 2
+  warmup_steps: 1000
+ws:
+  weight: 0.0
+  t_power: 2
+  warmup_steps: 1000
+derived:
+  enabled: false
+  exact_bg_lift: false
+  variables: null
+  scales: {}
+  loss: null
+  energy_normalization: null
+  warmup_steps: 1
+  t_power: 2
+  polar_direction_weight: 0
+  polar_eps: 0.5
+  l1_direction_weight: 0
+  l1_direction_speed: obs
+lead_hours: null
+forecast_coverage: auto
+lead_era_caps:
+- until: '2018-07-12'
+  max_lead: 18
+- until: '2020-12-02'
+  max_lead: 36
+- until: null
+  max_lead: 48
+hrrr_res_px: 5
+prior:
+  as_mean: false
+  as_mean_vars: null
+  z_out: 10.0
+  h_b: 240.3
+  a_jh: 2.625
+  jh_enabled: false
+  jh_L_c: 1000.0
+  jh_z0_rep: 0.03
+  k_cutoff_slope: 0.3
+  projection: mesh
+  H0: 1284
+  proj3d_iters: 1000
+  proj3d_tol: 0.0001
+  proj3d_precond: fastpoisson
+  proj3d_recon: face
+  elev_nan_sea_level: true
+  proj3d_forcing: anomaly
+  proj3d_anom_l: 3000.0
+  proj3d_remove: terrain
+  proj3d_pad_px: 15
+  proj3d_terrain_sigma_px: 1.0
+  speed_k0: -0.9138
+  speed_k1: 0.04046
+  bg_prefilter: 0.0
+  halo_inputs: true
+  terrain_halo: true
+  wind_mean: solve
+  wn_key: wn
+  allow_analysis_leak: false
+  hybrid_fine: null
+  hybrid_octaves: 0
+  z0c_smooth_px: 8.0
+  momentum_iters: 0
+  momentum_c: 0.5
+  momentum_floor: 0.5
+  momentum_layers: false
+  momentum_scheme: central
+  momentum_drag: 0.0
+  momentum_drag_layers: all
+  momentum_drag_h: 10.0
+  momentum_visc: 0.0
+  momentum_tol: 0.0
+  proj3d_layers: 16
+  proj3d_alpha: 0.31
+  proj3d_vgrowth: 1.3
+  mo_init: false
+  mo_blend: 1.0
+  veer: false
+  veer_z: 80.0
+  h0_blh_c: 0.0
+  h0_blh_min: 300.0
+  h0_blh_max: 6000.0
+  wn_solar_slope: false
+  wn_surface_props: false
+  mo_psi: false
+  mo_stab_k: 0.0
+  alpha_net_weights: configs/prior_catalog/wind/alpha_net_mass_terr_ocean_spd_anet_norough_v1109.pt
+  alpha_source: fixed
+  stab_alpha_k: 0.0
+  div_source_c: 0.0
+  diurnal_c: 0.0
+  diurnal_c_night: 0.15
+  c_temp: 0.0
+  stab_k: 0.0
+  stab_dT0: 3.0
+  rough_coarse_d: false
+  rough_gamma: 0.0
+  veg_shear_c: 0.0
+  gain: 3.0
+  hipass_bands: 0
+  struct_gain: 1.0
+  struct_gain_bands: 2
+  thermo:
+    gamma_t: 0.003322
+    gamma_td: 0.002998
+    gamma_td_up: 0.0001074
+    gamma_t_stab: 0.01122
+    gamma_eff_max: 0.007
+    cold_pool_c: 0.0
+    stab_dT0: 3.0
+    l_coarse: 3000.0
+    td_cap: true
+    td_cap_grad: true
+    td_valley_k: 1.423
+    td_valley_d: 300.0
+    coast_t: 0.0
+    coast_td: 0.0
+    coast_L: 25000.0
+    lc_t: 0.0
+    lc_td: 0.0
+hrrr_cond_vars:
+- cloud_cover
+- skin_t
+- sp
+- soil_moisture
+phys_head:
+  temperature_mode: null
+  temperature_mean: bicubic
+  variant: physics_mean
+  compile_solver: true
+  solver: mass
+  solver_iters: null
+  terrain_stream: true
+  aux_stream: true
+  rough_stream: false
+  aef_stream: true
+  fm_ref_gain: 1.0
+  prior_input_only: false
+  bg_input: false
+  base_loss_weight: 0.0
+  struct_fc_reduction: l2
+  struct_fc_energy_normalization: sqrt_count
+  pair_corr_weight: 0.0
+  log_s_weight: 0.0
+  pair_min_pairs: 30
+  struct_fc_weight: 0.0
+  spec_weight: 0.01
+  spec_tau: 2.5
+  spec_bands_m:
+  - - 1600
+    - 3200
+  - - 800
+    - 1600
+  - - 600
+    - 800
+  - - 400
+    - 600
+  - - 200
+    - 400
+  spec_floor_frac: 0.01
+  spec_vars:
+  - wind
+  pins_solver: mass
+  spec_ref_extrap: true
+  spec_ref_fit_m:
+  - 800
+  - 3200
+  spec_ref_extrap_below_m: 400
+  spec_ref_fit_bands_m: null
+dataset_children_off:
+- hrrr_upper
+init_weights_allow_plain_earthdit: true
+fgn:
+  family: WN3
+  enabled: true
+  deterministic: false
+  noise_enabled: true
+  forecast_oneshot: true
+  pert: backbone
+  branch_depth: null
+  mode: fgn
+  surface_norm: null
+  injection: spatial_adaln
+  target_inputs:
+  - xt
+  global_adaln_inputs: []
+  surface_inputs:
+  - terrain
+  - aef
+  surface_source: null
+  rank: 64
+  num_train_ensemble_members: 2
+  station_loss: fair_crps
+  crps_mode: joint_wind
+  derived_wind:
+    speed_scale: null
+    direction_scale_deg: 90.0
+    min_speed: 1.6
+  joint_wind:
+    speed_scale: null
+    energy_weight: 1.2732395447351628
+    energy_epsilon: 0.0001
+  speed_dir_proper:
+    speed_scale: null
+    prior_weight_floor: 0.1
+  polar:
+    speed_scale: null
+    energy_weight: 1.23
+    energy_epsilon: 0.0001
+    lift_epsilon: 0.01
+  twcrps:
+    weight: 0.0
+    thresholds:
+      wind_speed: 1.6
+  energy_normalization: sqrt_count
+  divcurl: mean
+  pyramid:
+    enabled: false
+    kind: bicubic
+    levels:
+    - 1
+    - 2
+    - 4
+    - 8
+    - 16
+    reference_grid:
+    - 18
+    - 18
+    mixing: static
+  dropout:
+    p: 0.1
+    train: shared
+    eval: independent
+    streams:
+    - xt
+    - aef
+    - terrain
+    blocks: all
+init_weights_allow_drop_pyramid: false
