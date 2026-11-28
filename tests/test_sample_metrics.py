@@ -138,49 +138,6 @@ def test_combine_val_metrics_empty_sample_is_flow_only():
     assert out == {"train/flow_loss": 1.5}
 
 
-def test_combine_val_metrics_derives_sims_nse():
-    """Sims target: val_sims/<v>/nse = 1 - MSE(model,sims)/Var(sims) dense (Var from the
-    _m1/_m2 moments). The moments AND the mse fuel are consumed —
-    nse/mae/bias/crps stay public; no vs-HRRR sims skill; 'sims' doesn't leak into Set 1."""
-    from vernier.train import _combine_val_metrics
-
-    sample = {
-        "sums": {
-            "val/mse": 8.0,
-            "val/hrrr/mse": 16.0,
-            "val/wind_speed/phys/mse": 4.0,  # physical station metric (public, kept)
-            "val_sims/wind_speed/mse": 3.0,  # NSE numerator: model vs dense sim (fuel)
-            "val_sims/wind_speed/_m1": 2.0,  # E[sims]  = 2/2 = 1.0
-            "val_sims/wind_speed/_m2": 14.0,  # E[sims^2]= 14/2 = 7.0  -> Var = 7 - 1 = 6
-            "val_sims/wind_speed/bias": 2.0,
-            "val_sims/wind_speed/crps": 6.0,  # vs the dense sim, same members as val/<v>/crps
-        },
-        "counts": {
-            "val/mse": 4.0,
-            "val/hrrr/mse": 4.0,
-            "val/wind_speed/phys/mse": 2.0,
-            "val_sims/wind_speed/mse": 2.0,
-            "val_sims/wind_speed/_m1": 2.0,
-            "val_sims/wind_speed/_m2": 2.0,
-            "val_sims/wind_speed/bias": 2.0,
-            "val_sims/wind_speed/crps": 4.0,
-        },
-        "img": {},
-        "img_n": 0,
-    }
-    out = _combine_val_metrics({}, 0, sample, 4, distribute=False)
-    assert out["val_sims/wind_speed/nse"] == 0.75  # 1 - 1.5/6.0
-    assert out["val_sims/wind_speed/bias"] == 1.0  # 2/2
-    assert out["val_sims/wind_speed/crps"] == 1.5  # pooled Σcrps/Σcount = 6/4
-    assert out["val/wind_speed/phys/mse"] == 2.0  # physical family stays public
-    # fuels consumed: moments, the sims mse, the constant baselines + derived skill_vs_sims.
-    assert "val_sims/wind_speed/_m1" not in out and "val_sims/wind_speed/_m2" not in out
-    assert "val_sims/wind_speed/mse" not in out
-    assert "val/wind_speed/skill_vs_sims" not in out
-    assert "val_sims/skill" not in out and "val_sims/wind_speed/skill" not in out
-    assert out.get("val/skill/fc") == 0.5 and "val/hrrr/mse" not in out
-
-
 def test_masked_error_sums_requires_channel_aligned_mask():
     """Regression for the val/sims_at_stn crash: a single-channel target (wind sims) scored against
     the PER-VARIABLE (3-channel) station mask must have the mask channel-sliced to the wind channel
@@ -834,7 +791,6 @@ def test_test_keys_rename_every_eval_namespace():
         "val_hrrr/t2m/phys/mae",
         "val_mean/u10/phys/mae",
         "val_fm/u10/phys/mae",
-        "val_sims/u10/crps",
         "val_ens/t2m/crps",
         "val_ens_mean/t2m/rmse",
     ]

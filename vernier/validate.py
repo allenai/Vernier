@@ -645,7 +645,7 @@ def _effective_test_cfg(cfg: DictConfig) -> DictConfig:
 
 def _as_test_key(k: str) -> str:
     """Metric/figure key rewrite for the test pass: ``val/mse`` -> ``test/mse``
-    (and ``val_sims/…`` -> ``test_sims/…``, ``val_lead_time/…`` -> ``test_lead_time/…``,
+    (and ``val_lead_time/…`` -> ``test_lead_time/…``,
     ``val_ens/…`` -> ``test_ens/…``, ``val_ens_mean/…`` -> ``test_ens_mean/…``, ``val_ens_member/…`` -> ``test_ens_member/…``,
     ``val_ens_lead_time/…`` -> ``test_ens_lead_time/…``, ``val_hrrr/…`` -> ``test_hrrr/…``,
     ``val_wind/…``/``val_thermo/…``/
@@ -655,10 +655,8 @@ def _as_test_key(k: str) -> str:
         return "test_" + k
     return (
         k.replace("val_non_calm/", "test_non_calm/", 1)
-        .replace("val_band_strata/", "test_band_strata/", 1)
         .replace("val_struct_strata/", "test_struct_strata/", 1)
         .replace("val_specdiag/", "test_specdiag/", 1)
-        .replace("val_band/", "test_band/", 1)
         .replace("val_ens_lead_time/", "test_ens_lead_time/", 1)
         .replace("val_ens_mean/", "test_ens_mean/", 1)
         .replace("val_ens_member/", "test_ens_member/", 1)
@@ -668,9 +666,7 @@ def _as_test_key(k: str) -> str:
         .replace("val_thermo/", "test_thermo/", 1)
         .replace("val_terrain/", "test_terrain/", 1)
         .replace("val_landcover/", "test_landcover/", 1)
-        .replace("val_trainprox/", "test_trainprox/", 1)
         .replace("val_hrrr/", "test_hrrr/", 1)
-        .replace("val_sims/", "test_sims/", 1)
         .replace("val_mean/", "test_mean/", 1)
         .replace("val_fm/", "test_fm/", 1)
         .replace("val/", "test/", 1)
