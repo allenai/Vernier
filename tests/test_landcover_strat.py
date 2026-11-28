@@ -5,6 +5,7 @@ cells outside NLCD are excluded. Per-group skill_fc is published like the terrai
 
 from __future__ import annotations
 
+import pytest
 import torch
 from omegaconf import OmegaConf
 
@@ -67,13 +68,23 @@ def test_ids_resize_by_nearest_and_broadcast_frames():
 
 
 def test_ensure_child_and_build_spec():
-    cfg = OmegaConf.create({"dataset": {"datasets": {"terrain": {}}}, "val": {"landcover_strat": {"enabled": True}}})
+    lc = {"enabled": True, "path": "nlcd_class_100m.zarr"}
+    cfg = OmegaConf.create({"dataset": {"datasets": {"terrain": {}}}, "val": {"landcover_strat": lc}})
     assert ensure_landcover_child(cfg) == ("nlcd",)
+    assert cfg.dataset.datasets.nlcd.path == "nlcd_class_100m.zarr"
     assert list(cfg.dataset.datasets.nlcd.data_vars.nlcd) == ["lc_class"]
     spec = build_landcover_strat(cfg, 50.0, radius_px=4)
     assert spec == {"enabled": True, "min_count": 50.0, "idx": 0, "radius_px": 4, "axes": ("cell", "nbhd")}
     off = OmegaConf.create({"dataset": {"datasets": {}}, "val": {"landcover_strat": {"enabled": False}}})
     assert ensure_landcover_child(off) == () and build_landcover_strat(off, 0.0) is None
+
+
+def test_enabled_without_a_path_is_an_error():
+    """The data release has no land-cover raster, so there is no default store."""
+    for lc in ({"enabled": True}, {"enabled": True, "path": None}):
+        cfg = OmegaConf.create({"dataset": {"datasets": {"terrain": {}}}, "val": {"landcover_strat": lc}})
+        with pytest.raises(ValueError, match="val.landcover_strat.path"):
+            ensure_landcover_child(cfg)
 
 
 def _collect():

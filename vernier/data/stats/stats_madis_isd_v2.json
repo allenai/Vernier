@@ -63,7 +63,7 @@
       }
     },
     "meta": {
-      "zarr_path": "/weka/dfive-default/weather/processed/gridded/HRRR_analysis/hrrr_analysis_20170101-20251231.zarr",
+      "zarr_path": "HRRR_analysis/hrrr_analysis_20170101-20251231.zarr",
       "variables": [
         "t2m",
         "td",
@@ -195,7 +195,7 @@
       }
     },
     "meta": {
-      "parquet_dir": "/weka/dfive-default/weather/processed/stations/madis-isd-v2/hourly",
+      "parquet_dir": "madis-isd-v2/hourly",
       "suffix": "",
       "kind": "station",
       "from_hrrr": false,
@@ -219,7 +219,7 @@
       "n_files": 85440,
       "computed_at_utc": "2026-10-17T19:21:39.499270+00:00",
       "product": "madis-isd-v2",
-      "source_json": "/weka/dfive-default/weather/processed/stations/madis-isd-v2/station_stats_20170101-20260930.json"
+      "source_json": "madis-isd-v2/station_stats_20170101-20260930.json"
     },
     "absolute": {
       "stats": {
@@ -321,7 +321,7 @@
         }
       },
       "meta": {
-        "parquet_dir": "/weka/dfive-default/weather/processed/stations/madis-isd-v2/hourly",
+        "parquet_dir": "madis-isd-v2/hourly",
         "suffix": "",
         "kind": "station",
         "from_hrrr": false,
@@ -345,7 +345,7 @@
         "n_files": 85440,
         "computed_at_utc": "2026-10-17T19:21:39.499270+00:00",
         "product": "madis-isd-v2",
-        "source_json": "/weka/dfive-default/weather/processed/stations/madis-isd-v2/station_stats_20170101-20260930.json"
+        "source_json": "madis-isd-v2/station_stats_20170101-20260930.json"
       }
     },
     "residual": {
@@ -464,10 +464,10 @@
             },
             "start": "20170101_0000",
             "end": "20260414_2300",
-            "hrrr_zarr": "/weka/dfive-default/weather/processed/gridded/HRRR_analysis/hrrr_analysis_v2_20170101-20260414.zarr",
+            "hrrr_zarr": "HRRR_analysis/hrrr_analysis_v2_20170101-20260414.zarr",
             "computed_at_utc": "2026-10-17T09:09:23.366149+00:00",
             "product": "madis-isd-v2",
-            "source_json": "/weka/dfive-default/weather/processed/stations/madis-isd-v2/station_residual_stats_sampled_nearest.json"
+            "source_json": "madis-isd-v2/station_residual_stats_sampled_nearest.json"
           }
         },
         "bilinear": {
@@ -584,10 +584,10 @@
             },
             "start": "20170101_0000",
             "end": "20260414_2300",
-            "hrrr_zarr": "/weka/dfive-default/weather/processed/gridded/HRRR_analysis/hrrr_analysis_v2_20170101-20260414.zarr",
+            "hrrr_zarr": "HRRR_analysis/hrrr_analysis_v2_20170101-20260414.zarr",
             "computed_at_utc": "2026-10-17T09:09:23.368116+00:00",
             "product": "madis-isd-v2",
-            "source_json": "/weka/dfive-default/weather/processed/stations/madis-isd-v2/station_residual_stats_sampled_bilinear.json"
+            "source_json": "madis-isd-v2/station_residual_stats_sampled_bilinear.json"
           }
         },
         "bicubic": {
@@ -704,10 +704,10 @@
             },
             "start": "20170101_0000",
             "end": "20260414_2300",
-            "hrrr_zarr": "/weka/dfive-default/weather/processed/gridded/HRRR_analysis/hrrr_analysis_v2_20170101-20260414.zarr",
+            "hrrr_zarr": "HRRR_analysis/hrrr_analysis_v2_20170101-20260414.zarr",
             "computed_at_utc": "2026-10-17T09:09:23.368995+00:00",
             "product": "madis-isd-v2",
-            "source_json": "/weka/dfive-default/weather/processed/stations/madis-isd-v2/station_residual_stats_sampled_bicubic.json"
+            "source_json": "madis-isd-v2/station_residual_stats_sampled_bicubic.json"
           }
         }
       },
@@ -1075,10 +1075,10 @@
       },
       "start": "20170101_0000",
       "end": "20260414_2300",
-      "hrrr_zarr": "/weka/dfive-default/weather/processed/gridded/HRRR_analysis/hrrr_analysis_v2_20170101-20260414.zarr",
+      "hrrr_zarr": "HRRR_analysis/hrrr_analysis_v2_20170101-20260414.zarr",
       "computed_at_utc": "2026-10-17T09:09:23.366149+00:00",
       "product": "madis-isd-v2",
-      "source_json": "/weka/dfive-default/weather/processed/stations/madis-isd-v2/station_residual_stats_sampled_nearest.json"
+      "source_json": "madis-isd-v2/station_residual_stats_sampled_nearest.json"
     }
   },
   "stations_residual_bilinear": {
@@ -1195,10 +1195,10 @@
       },
       "start": "20170101_0000",
       "end": "20260414_2300",
-      "hrrr_zarr": "/weka/dfive-default/weather/processed/gridded/HRRR_analysis/hrrr_analysis_v2_20170101-20260414.zarr",
+      "hrrr_zarr": "HRRR_analysis/hrrr_analysis_v2_20170101-20260414.zarr",
       "computed_at_utc": "2026-10-17T09:09:23.368116+00:00",
       "product": "madis-isd-v2",
-      "source_json": "/weka/dfive-default/weather/processed/stations/madis-isd-v2/station_residual_stats_sampled_bilinear.json"
+      "source_json": "madis-isd-v2/station_residual_stats_sampled_bilinear.json"
     }
   },
   "terrain": {
@@ -1237,7 +1237,7 @@
       }
     },
     "meta": {
-      "zarr_path": "/weka/dfive-default/weather/processed/gridded/glo30_terrain_100m_fixed.zarr",
+      "zarr_path": "glo30_terrain_100m_fixed.zarr",
       "variables": [
         "elevation",
         "normal_e",
@@ -1376,15 +1376,15 @@
       },
       "start": "20170101_0000",
       "end": "20260414_2300",
-      "hrrr_zarr": "/weka/dfive-default/weather/processed/gridded/HRRR_analysis/hrrr_analysis_v2_20170101-20260414.zarr",
+      "hrrr_zarr": "HRRR_analysis/hrrr_analysis_v2_20170101-20260414.zarr",
       "computed_at_utc": "2026-10-17T09:09:23.368995+00:00",
       "product": "madis-isd-v2",
-      "source_json": "/weka/dfive-default/weather/processed/stations/madis-isd-v2/station_residual_stats_sampled_bicubic.json"
+      "source_json": "madis-isd-v2/station_residual_stats_sampled_bicubic.json"
     }
   },
   "_assembled": {
     "product": "madis-isd-v2",
-    "base": "/weka/dfive-default/andos/projects/wwm-pr65/wwm/data/stats/stats.json",
+    "base": "stats.json",
     "script": "scripts/build_stats_madis_isd_v2.py",
     "assembled_at_utc": "2026-10-17T19:21:40.205633+00:00"
   }

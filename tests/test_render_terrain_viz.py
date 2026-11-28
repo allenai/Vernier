@@ -1,6 +1,6 @@
 """_render_sample terrain layouts: generated-terrain column (multi-target),
 terrain in AEF's position (terrain conditioning, no AEF), and the legacy
-AEF-only figure — synthetic arrays, no /weka, no network (hillshade off)."""
+AEF-only figure — synthetic arrays, no data store, no network (hillshade off)."""
 
 from __future__ import annotations
 

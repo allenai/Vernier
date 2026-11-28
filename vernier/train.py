@@ -1520,22 +1520,25 @@ def build_landcover_strat(cfg: DictConfig, min_count: float, radius_px: int = 5)
     }
 
 
-NLCD_CLASS_ZARR = "/weka/dfive-default/weather/processed/gridded/nlcd_class_100m_v1016.zarr"
-
-
 def ensure_landcover_child(cfg: DictConfig) -> tuple[str, ...]:
     """When ``val.landcover_strat.enabled``, make sure the eval-only ``nlcd`` dataset child exists
-    (added in place with the default store when the recipe lacks it — old run configs never carry
-    it) and return ``("nlcd",)`` for the eval loader's ``extra_keys``; otherwise ``()``. The child
-    is never a model input."""
+    (added in place from ``val.landcover_strat.path`` when the recipe lacks it) and return
+    ``("nlcd",)`` for the eval loader's ``extra_keys``; otherwise ``()``. The child is never a
+    model input. The data release ships no land-cover raster, so the path has no default."""
     lc_cfg = OmegaConf.select(cfg, "val.landcover_strat")
     if lc_cfg is None or not bool(lc_cfg.get("enabled", False)):
         return ()
     if OmegaConf.select(cfg, "dataset.datasets.nlcd") is None:
+        if not lc_cfg.get("path"):
+            raise ValueError(
+                "val.landcover_strat.enabled=true needs val.landcover_strat.path: a zarr store of "
+                "land-cover classes on the 100 m grid (variable 'lc_class', raw NLCD codes). "
+                "The data release does not include one."
+            )
         with open_dict(cfg):
             cfg.dataset.datasets.nlcd = {
                 "_target_": "vernier.data.dataset.ZarrDataset",
-                "path": str(lc_cfg.get("path", NLCD_CLASS_ZARR)),
+                "path": str(lc_cfg.path),
                 "crs": "+proj=lcc +lat_0=38.5 +lon_0=-97.5 +lat_1=38.5 +lat_2=38.5 +x_0=0 +y_0=0 +R=6371229 +units=m +no_defs",
                 "chunks": None,
                 "x_dim": "x",
