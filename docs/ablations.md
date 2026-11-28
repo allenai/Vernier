@@ -1,13 +1,26 @@
-# Ablation configs
+# Ablation and baseline configs
 
-One config per row of the paper's ablation table, in `configs/ablations/`. Each file extends its reference config
-and lists only the settings that row changes, so the file is the definition of the ablation:
+One config per row of the paper's ablation table, in `configs/ablations/`, and one per trained baseline, in
+`configs/baselines/`. Each file extends its reference config and lists only the settings it changes, so the file
+is the definition of the row:
 
 ```bash
 torchrun --standalone --nproc_per_node=8 -m vernier.train ablations/det_no_prior run_name=det_no_prior
 ```
 
-Every row is trained and scored like its reference (validation stations, 50k samples).
+Every ablation row is trained and scored like its reference (validation stations, 50k samples).
+
+## Baselines
+
+Rows of the main results table that are trained or scored with this code.
+
+| Table row | Config | Notes |
+|---|---|---|
+| HRRR interp. | none | every validation logs it as `val_hrrr/...` |
+| HRRR stn. corr. | `baselines/unet_hrrr_only` | the U-Net with HRRR as its only input |
+| Physics prior | none | score a `vernier_det` run with `val.score_prior=full` |
+| U-Net | `baselines/unet` | |
+| ConvCNP, CorrDiff | not available yet | |
 
 ## Deterministic rows
 
@@ -51,7 +64,7 @@ python -m vernier.validate runs/<run A> val.rescore=final.pt "val.rescore_ensemb
 
 ## What was checked
 
-For each config, against the run behind the table row:
+For each config (all but the two rows without one), against the run behind the table row:
 
 - every setting the config shares with the run's saved config has the same value, apart from the data paths and the
   evaluation defaults that also differ for the reference config;

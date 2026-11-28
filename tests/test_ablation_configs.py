@@ -144,7 +144,8 @@ def _settings(name: str) -> dict:
     except the decoder options, which one config sets through an interpolation."""
     cfg = load_cfg(["release.path=/nonexistent"], name)
     settings = OmegaConf.to_container(cfg, resolve=False)
-    settings["model"]["conv_decoder"] = OmegaConf.to_container(cfg.model.conv_decoder, resolve=True)
+    if "conv_decoder" in cfg.model:
+        settings["model"]["conv_decoder"] = OmegaConf.to_container(cfg.model.conv_decoder, resolve=True)
     return _flat(settings)
 
 

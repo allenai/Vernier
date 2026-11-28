@@ -46,7 +46,7 @@ torchrun --standalone --nproc_per_node=8 -m vernier.train vernier_prob_weather r
 | `vernier_det` | Vernier-Det with the spectral loss (`ablations/det_no_spectral` is the model without it) |
 | `vernier_prob_weather`, `vernier_prob_global` | Vernier-Prob with weather-conditioned or global noise, warm-started from Vernier-Det |
 | `*_operational` | the same three models trained on all CONUS stations |
-| `ablations/*` | one config per row of the ablation table: [docs/ablations.md](docs/ablations.md) |
+| `ablations/*`, `baselines/*` | one config per row of the ablation table and per trained baseline: [docs/ablations.md](docs/ablations.md) |
 
 Runs go to `runs/` (or `$VERNIER_RUNS`). Any config value can be overridden on the command line as `key=value`.
 Metrics are printed and written to the run folder; add `logger.mode=wandb` for Weights & Biases.
