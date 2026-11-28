@@ -98,3 +98,8 @@ def test_command_line_writes_a_file_with_the_same_weights(tmp_path, capsys):
     assert weights_digest(new) == weights_digest(old)
     assert new["cfg"]["model"]["_target_"] == "vernier.models.ms_encoder.MSEncoder"
     assert "same as the source" in capsys.readouterr().out
+    # the folder is a run folder: the validator loads its cfg.yaml
+    from vernier.validate import _load_cfg
+
+    cfg = _load_cfg(tmp_path, [])
+    assert cfg.model._target_ == "vernier.models.ms_encoder.MSEncoder" and cfg.backbone_dim == 32

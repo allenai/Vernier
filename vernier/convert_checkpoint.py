@@ -16,6 +16,11 @@ the ``key=value`` overrides) after two checks:
 
 The optimizer and resume state are dropped unless ``--keep-optimizer``. The command prints the
 SHA-256 of the new file and of its weights; the weights digest of the old and the new file must agree.
+
+The config is also written as ``cfg.yaml`` beside the new file (unless one is there already), which
+makes that folder a run folder the validator reads::
+
+    python -m vernier.validate <folder of NEW.pt> val.rescore=NEW.pt
 """
 
 from __future__ import annotations
@@ -206,6 +211,9 @@ def main(argv: list[str] | None = None) -> None:
         tmp.unlink()
         raise RuntimeError(f"weights changed in the written file: {before} -> {after}")
     os.replace(tmp, args.target)
+    cfg_path = args.target.with_name("cfg.yaml")
+    if not cfg_path.exists():
+        OmegaConf.save(cfg, cfg_path)  # unresolved, as the trainer saves a run's config
     print(f"wrote {args.target} (config {args.config}{''.join(' ' + o for o in args.overrides)})")
     print(f"weights sha256 {after} (same as the source)")
     print(f"file    sha256 {_file_sha256(args.target)}")
