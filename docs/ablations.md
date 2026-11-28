@@ -20,7 +20,8 @@ Rows of the main results table that are trained or scored with this code.
 | HRRR stn. corr. | `baselines/unet_hrrr_only` | the U-Net with HRRR as its only input |
 | Physics prior | none | score a `vernier_det` run with `val.score_prior=full` |
 | U-Net | `baselines/unet` | |
-| ConvCNP, CorrDiff | not available yet | |
+| CorrDiff | `baselines/corrdiff` | flow matching around the physics prior; members are sampled with 50 Euler steps |
+| ConvCNP | not available yet | |
 
 ## Deterministic rows
 
