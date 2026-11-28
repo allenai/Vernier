@@ -1325,4 +1325,20 @@ class StationDataset(GeoDataset):
         out = self.records.outputs
         if out is None or self.record_key not in out:
             raise RuntimeError(f"station child {self.record_key!r}: no release record loaded")
-        return out[self.record_key]
+        read = out[self.record_key]
+        stored = list(read["meta"]["variables"])
+        if stored == self.variables:
+            return read
+        # A subset (or another order) of the stored variables: pick their channels of the value raster and the mask.
+        missing = [v for v in self.variables if v not in stored]
+        if missing:
+            raise ValueError(
+                f"station child {self.record_key!r}: the release does not store {missing} (stored: {stored})"
+            )
+        channels = [stored.index(v) for v in self.variables]
+        read = dict(read)
+        for key in self.dense_keys:
+            read[key] = read[key][channels]
+        filters = {k: v for k, v in (read["meta"].get("quality_filters") or {}).items() if k in self.variables}
+        read["meta"] = {**read["meta"], "variables": list(self.variables), "quality_filters": filters}
+        return read
