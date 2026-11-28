@@ -1,0 +1,11 @@
+# @package _global_
+# Ablation "No spectral loss" (Regularization), weather-modulated noise. Start it from the
+# deterministic model trained without the spectral loss (ablations/det_no_spectral).
+# With vernier_prob_global and the same two overrides it is the other half of the Vernier-Prob row of
+# the main results table.
+defaults:
+  - /vernier_prob_weather
+  - _self_
+phys_head:
+  spec_weight: 0.0
+batch_size: 280  # per GPU, on 4 GPUs: the same global batch as 140 on 8

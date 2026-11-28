@@ -1,0 +1,9 @@
+# @package _global_
+# Ablation "Linear" (Decoder). The surface decoder keeps only its linear term: tokens to a field,
+# interpolated to the output grid.
+defaults:
+  - /vernier_det
+  - _self_
+model:
+  conv_decoder:
+    terms: [c]

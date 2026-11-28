@@ -1,0 +1,11 @@
+# @package _global_
+# Ablation "T = 3" (Temporal context). Three hourly HRRR frames instead of one; the target hour is the
+# last frame. Each frame gets its own time-of-day and day-of-year embedding (added automatically for
+# a window longer than one hour). Score it and its reference on leads of 3 h and more
+# (val.min_scored_lead=3), the leads both models can predict.
+defaults:
+  - /vernier_det
+  - _self_
+forecast_corrector:
+  window_hours: 3
+  lead_hour: ref

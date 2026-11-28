@@ -1,0 +1,8 @@
+# @package _global_
+# Ablation "Random init (2x steps)" (Initialization). Trained from random weights for twice the steps:
+# run it without init_weights.
+defaults:
+  - /vernier_prob_weather
+  - _self_
+trainer:
+  max_steps: 20000

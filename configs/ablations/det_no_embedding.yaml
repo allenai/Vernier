@@ -1,0 +1,12 @@
+# @package _global_
+# Ablation "No embedding" (Finescale streams). The OlmoEarth embedding is read by neither the encoder
+# (its token stream is removed) nor the decoder (it is not among the decoder's inputs).
+defaults:
+  - /vernier_det
+  - _self_
+token_streams_off: [aef]
+model:
+  conv_decoder:
+    skip_inputs: [terrain, xt]
+  input_dropout:
+    aef: 0.0

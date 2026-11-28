@@ -1,0 +1,10 @@
+# @package _global_
+# Ablation "Noise modulation only" (Stochasticity source). Member dropout is off: the members differ
+# only by their noise.
+defaults:
+  - /vernier_prob_weather
+  - _self_
+fgn:
+  dropout:
+    train: "off"
+    eval: "off"

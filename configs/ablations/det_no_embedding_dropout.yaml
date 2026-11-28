@@ -1,0 +1,8 @@
+# @package _global_
+# Ablation "No embedding dropout" (Regularization).
+defaults:
+  - /vernier_det
+  - _self_
+model:
+  input_dropout:
+    aef: 0.0

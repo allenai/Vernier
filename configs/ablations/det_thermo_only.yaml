@@ -1,0 +1,38 @@
+# @package _global_
+# Ablation "Separate thermo / wind" (Multivariate), the temperature half: a model for T and Td alone.
+# Its scores fill the T and Td columns of the row; det_wind_only fills the wind columns.
+# With no wind output there is no wind prior and no spectral loss.
+defaults:
+  - /vernier_det
+  - _self_
+output_channels: 2
+residual_stats_name: const:t2m=3,td=5
+dataset:
+  datasets:
+    hrrr:
+      data_vars:
+        lr: [t2m, td]
+    stations:
+      variables: [t2m, td]
+loss_weights: null
+derived:
+  enabled: false
+  variables: null
+  polar_direction_weight: 0
+prior:
+  wind_mean: background
+  alpha_net_weights: null
+  H0: 1068.0
+  proj3d_remove: full
+  proj3d_pad_px: 0
+  proj3d_terrain_sigma_px: 0.0
+  speed_k0: 0.0
+  speed_k1: 0.0
+phys_head:
+  spec_weight: 0.0
+  spec_bands_m: [[600, 800], [400, 600], [200, 400]]
+  spec_ref_extrap: false
+checkpoint_selection:
+  det:
+    metrics: [val/t2m/phys/mae, val/td/phys/mae]
+    baselines: [val_hrrr/t2m/phys/mae, val_hrrr/td/phys/mae]

@@ -1,0 +1,13 @@
+# @package _global_
+# Ablation "U-Net" (Decoder). A small convolutional decoder that reads the same inputs (terrain,
+# embedding, prior) in place of the surface decoder.
+defaults:
+  - /vernier_det
+  - _self_
+unet_decoder:
+  head: conv
+  hidden: 64
+  skip_inputs: [terrain, aef, xt]
+  skip_mode: film
+model:
+  conv_decoder: ${unet_decoder}  # replaces the surface decoder's options, it does not merge with them

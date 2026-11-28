@@ -1,0 +1,10 @@
+# @package _global_
+# Ablation "No spectral loss" (Regularization). This is also the Vernier-Det row of the main results
+# table; vernier_det is its "+ Spectral" row.
+defaults:
+  - /vernier_det
+  - _self_
+phys_head:
+  spec_weight: 0.0
+  spec_bands_m: [[600, 800], [400, 600], [200, 400]]
+  spec_ref_extrap: false

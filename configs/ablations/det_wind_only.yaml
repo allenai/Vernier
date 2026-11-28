@@ -1,0 +1,33 @@
+# @package _global_
+# Ablation "Separate thermo / wind" (Multivariate), the wind half: a model for u and v alone.
+# HRRR 2 m temperature moves from the predicted variables to the auxiliary HRRR inputs, there is no
+# temperature prior, and the wind-speed term has weight 0.08.
+defaults:
+  - /vernier_det
+  - _self_
+output_channels: 2
+residual_stats_name: const:u10=2.5,v10=2.5
+dataset:
+  datasets:
+    hrrr:
+      data_vars:
+        lr: [u10, v10]
+    stations:
+      variables: [u10, v10]
+hrrr_cond_vars: [cloud_cover, skin_t, sp, soil_moisture, t2m]
+loss_weights:
+  wind_speed: 0.08
+prior:
+  thermo:
+    gamma_t: 0
+    gamma_td: 0
+    gamma_td_up: null
+    gamma_t_stab: 0
+    gamma_eff_max: 0.0098
+    td_cap: false
+    td_valley_k: 0.0
+    td_valley_d: 150.0
+checkpoint_selection:
+  det:
+    metrics: [val/u10/phys/mae, val/v10/phys/mae]
+    baselines: [val_hrrr/u10/phys/mae, val_hrrr/v10/phys/mae]
