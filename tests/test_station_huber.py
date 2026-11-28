@@ -7,7 +7,7 @@ VELOCITY-space Huber with a per-sample, t-scaled threshold ``δ_v(t) = δ / max(
 the cap triggers EXACTLY when ``|ê| = (1−t)|e|`` exceeds ``δ`` (z-units). Below the cap the term
 is the plain velocity MSE ``e²`` (byte-identical); above it the gradient saturates.
 
-Pure-tensor tests (no weka, CPU-fast):
+Pure-tensor tests (no data store, CPU-fast):
   (a) δ=0.0 → BYTE-IDENTICAL to the pre-change masked MSE (the hard guarantee);
   (b) δ>0 → small error keeps the MSE gradient (quadratic regime unchanged); large error has a
       BOUNDED gradient (the capped tail);

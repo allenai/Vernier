@@ -58,7 +58,7 @@ def test_accumulation_is_batch_and_world_aware():
 def test_save_ckpt_refuses_nonfinite_weights(tmp_path, capsys):
     """A NaN run must never clobber its last clean checkpoint — the periodic and
     signal-time saves both go through save_ckpt, and a poisoned latest.pt turns a
-    resumable incident into a from-scratch restart (observed 2026-08-17)."""
+    resumable incident into a from-scratch restart."""
     m = _Tiny()
     opt = torch.optim.SGD(m.parameters(), lr=0.1)
     save_ckpt(tmp_path / "c.pt", m, None, opt, step=1, cfg=None, samples_seen=10)  # clean

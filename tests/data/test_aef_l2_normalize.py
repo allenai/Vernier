@@ -1,4 +1,4 @@
-"""OlmoEarth embedding re-normalization (2026-10-14).
+"""OlmoEarth embedding re-normalization.
 
 The AlphaEarth build re-normalizes each pixel after its 100 m average resample
 (vernier.data.download_aef.normalize_vectors); the OlmoEarth builder did not, so the v1005 store's

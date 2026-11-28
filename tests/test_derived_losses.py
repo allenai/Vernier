@@ -413,7 +413,7 @@ def test_polar_invalid_config_rejected(kw, match):
         polar_spec(**kw)
 
 
-# --- L1 speed + direction (Ando's W4 point form) ---------------------------------------------------------------
+# --- L1 speed + direction (W4 point form) ---------------------------------------------------------------
 
 
 def l1d_spec(speed="obs", weight=1.0, eps=0.5, loss="l1", polar=0.0):

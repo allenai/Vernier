@@ -23,26 +23,22 @@ import torch.distributed as dist
 
 
 def ddp_timeout_min() -> int:
-    """Collective timeout in MINUTES, from ``WWM_DDP_TIMEOUT_MIN`` (default 30).
+    """Collective timeout in MINUTES, from ``VERNIER_DDP_TIMEOUT_MIN`` (default 30).
 
-    Torch's own default is 10 min; anything longer exists so a weka/data tail-latency
-    stall on ONE rank doesn't trip the NCCL watchdog and kill the whole run — the ranks
-    that reach the collective first sit in allreduce for as long as the slowest rank's
-    batch takes, so this must exceed the WORST step time, not the average.
-
-    2026-09-01: the env var was in every launch command in the campaign but NOTHING read
-    it — the timeout was hardcoded to 30 min. Under weka contention a first step took
-    ~59 min, ranks desynchronized past 30, and both FM trainers were killed by the
-    watchdog (the SIGKILL in the logs is torchrun's cleanup, not an OOM)."""
-    raw = os.environ.get("WWM_DDP_TIMEOUT_MIN", "")
+    Torch's own default is 10 min; anything longer exists so a data-loading stall on
+    ONE rank doesn't trip the NCCL watchdog and kill the whole run — the ranks that
+    reach the collective first sit in allreduce for as long as the slowest rank's
+    batch takes, so this must exceed the WORST step time, not the average. Raise it
+    when storage is slow enough that a first step can take longer than 30 min."""
+    raw = os.environ.get("VERNIER_DDP_TIMEOUT_MIN", "")
     try:
         val = int(raw)
     except ValueError:
         if raw:
-            print(f"[ddp] ignoring un-parseable WWM_DDP_TIMEOUT_MIN={raw!r}; using 30 min")
+            print(f"[ddp] ignoring un-parseable VERNIER_DDP_TIMEOUT_MIN={raw!r}; using 30 min")
         return 30
     if val <= 0:
-        print(f"[ddp] ignoring non-positive WWM_DDP_TIMEOUT_MIN={val}; using 30 min")
+        print(f"[ddp] ignoring non-positive VERNIER_DDP_TIMEOUT_MIN={val}; using 30 min")
         return 30
     return val
 
@@ -59,7 +55,7 @@ def ddp_setup() -> tuple[bool, int, int, int]:
         torch.cuda.set_device(local_rank)
         mins = ddp_timeout_min()
         if int(os.environ.get("RANK", 0)) == 0:
-            print(f"[ddp] NCCL collective timeout = {mins} min (WWM_DDP_TIMEOUT_MIN)")
+            print(f"[ddp] NCCL collective timeout = {mins} min (VERNIER_DDP_TIMEOUT_MIN)")
         dist.init_process_group(
             backend="nccl",
             device_id=torch.device(f"cuda:{local_rank}"),
@@ -215,7 +211,7 @@ def save_ckpt(
     saved per-rank via :func:`save_rng_state`."""
     # NON-FINITE GUARD. A NaN backward poisons the weights while the loss still looks
     # fine for one more step, and the periodic/signal saves would then clobber latest.pt
-    # (and every later ckpt) with NaN weights — observed 2026-08-17: a run that went NaN
+    # (and every later ckpt) with NaN weights — observed: a run that went NaN
     # at step 1833 overwrote its clean checkpoints at 1900/2000/2100, turning a resumable
     # incident into a from-scratch restart. Refusing the save keeps the newest FINITE
     # checkpoint as the resume point. One pass over the params costs ~ms per save.
@@ -366,7 +362,7 @@ WIND_SPEED_CRPS = "val_ens/wind_speed/crps"
 # a best score recorded on another version (checkpoint, best-score.json, val_state.json) is ignored, so
 # best.pt selection restarts on the current set instead of comparing scores from different samples.
 # 0 = records written before the field existed; 1 = per-index traces (rng keyed on [seed, i, _VAL_TRACE_KEY]);
-# 2 = reference-frame-first forecast lead draw (StationForecastSampler, 2026-10-14: T=1 scores every lead,
+# 2 = reference-frame-first forecast lead draw (StationForecastSampler: T=1 scores every lead,
 # T>1 redraws only the lead).
 VAL_SET_VERSION = 2
 

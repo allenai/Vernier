@@ -39,7 +39,7 @@ class DerivedLossSpec:
     # +0.10 / +0.05 / +0.025 m/s above observed speeds of 1 / 2 / 5 / 10 m/s at polar_eps 0.5 (less under direction error).
     polar_direction_weight: float = 0.0
     polar_eps: float = 0.5
-    # L1 speed + direction (Ando's W4 point form, owner 2026-11-09): with the standalone L1 wind_speed term, adds
+    # L1 speed + direction (W4 point form): with the standalone L1 wind_speed term, adds
     # l1_direction_weight * w * |dtheta| to it, dtheta = the shortest-arc angle between the predicted and the
     # observed vector in [-pi, pi] (|dtheta| in [0, pi]) and w the OBSERVED (l1_direction_speed=obs) or the frozen
     # PRIOR (=prior) wind speed [m/s] -- never the predicted one, so shortening the vector cannot lower it; w |dtheta|

@@ -116,7 +116,7 @@ class CurlDivLoss(torch.nn.Module):
     (Two other scale mechanisms were removed after the June-July '26 campaign —
     ``pool``, a legacy pre-differencing block-average (pool=8 ≈ band_weights=[1,1,1,0,0],
     pool=30 ≈ [1,0,0,0,0], both dominated by the ladder), and ``spectral``, a continuous
-    per-frequency Wiener/SNR schedule in ``t``. History + why: wiki/spectral.md.)
+    per-frequency Wiener/SNR schedule in ``t``.)
 
     ``reduction`` selects the pointwise penalty on each signed div/curl coefficient:
     ``"l2"`` (default, square) preserves the historical behavior; ``"l1"`` takes
@@ -324,8 +324,7 @@ class CurlDivLoss(torch.nn.Module):
 
 class GradBandLoss(torch.nn.Module):
     """Band-weighted |∇|² penalty on SCALAR channels — :class:`CurlDivLoss`'s analogue
-    for t2m/td (the dense texture regularizer sparse station supervision needs;
-    wiki/prior.md §THERMO). Div and curl are the two first-derivative invariants of a
+    for t2m/td (the dense texture regularizer sparse station supervision needs). Div and curl are the two first-derivative invariants of a
     2-D vector field; for a scalar the complete first-derivative content is simply the
     gradient, so the term is ``sum_bands w_b · |∇e|²_band`` of the error against a dense
     reference — blind to constant offsets (levels stay station-anchored) while fine-band
@@ -370,8 +369,7 @@ def atrous_bands(x: torch.Tensor, J: int) -> list[torch.Tensor]:
     they sum back to the input exactly). Returned FINE→coarse: element j (0-indexed,
     j < J) covers wavelengths ~[2^(j+1), 2^(j+2)] px and the last element is the coarse
     residual — callers that expose band NAMES reverse to the public coarse→fine order.
-    Channels are split independently. Used by the phase/amplitude val metrics
-    (see wiki/evals.md)."""
+    Channels are split independently. Used by the phase/amplitude val metrics."""
     n, c, h, w = x.shape
     k5 = torch.tensor([1.0, 4.0, 6.0, 4.0, 1.0], device=x.device, dtype=x.dtype) / 16.0
     k5r, k5c = k5.view(1, 1, 1, 5), k5.view(1, 1, 5, 1)
@@ -590,7 +588,7 @@ def imprint2_sums(
     prior_resid: torch.Tensor | None = None,
     hsic_n: int = 1024,
 ) -> dict[str, tuple[torch.Tensor, torch.Tensor]]:
-    """The corrected imprint monitor (2026-10-22 reviews, wiki/imprint.md): per-tile statistics of a correction field
+    """The imprint monitor: per-tile statistics of a correction field
     ``delta`` ``(B, C, H, W)`` (z-space) against EMBEDDING-ONLY edges — pixels where the surface embedding changes most
     (top 10 % of its gradient per tile) but the terrain does not (bottom 50 %) and the NLCD roughness ``z0`` is constant —
     compared with NON-EDGE pixels (bottom 50 % of both gradients, z0 constant). Returns ``{name: (sum over tiles, n tiles)}``
@@ -608,7 +606,7 @@ def imprint2_sums(
       ``wind/lift_embonly_along@j`` / ``wind/lift_embonly_cross@j``   lifts of the along- and cross-wind components
       ``wind/asym_embonly@j``    upwind/downwind asymmetry of |fine wind| one pixel either side of an embedding-only edge,
                                  (down − up)/(down + up): 0 for a symmetric stencil copy, > 0 for a response that lags downwind.
-    Correlation family (2026-10-22, Ando): per tile, signed and sign-free dependence of the fine correction on the covariates:
+    Correlation family: per tile, signed and sign-free dependence of the fine correction on the covariates:
       ``c/corr_prior@j``        signed Pearson corr(Δ_fine, prior_fine) (``prior_resid`` = the prior's z residual): > 0 amplifies
                                 the prior's own texture, < 0 cancels it, ~0 adds independent texture
       ``c/corr_tpi300@j`` / ``c/corr_tpi1000@j``   signed corr of the fine correction with terrain position (elevation minus its
@@ -1016,7 +1014,7 @@ def station_structure_sums(
     return out
 
 
-# val.struct_members (2026-11-15): the station-pair structure of the INDIVIDUAL ensemble members. The ensemble mean's
+# val.struct_members: the station-pair structure of the INDIVIDUAL ensemble members. The ensemble mean's
 # R_all (val_ens_mean/struct) averages member noise away, so a model whose members are independent per pixel still scores
 # well there; these keys score each member as a field.
 ENS_MEMBER_STRUCT_PREFIX = "val_ens_member/struct"
@@ -1373,12 +1371,12 @@ def pair_struct_losses(
     return pair_struct_losses_from_stats(dist_pool_pair_stats(stats), eps=eps, min_pairs=min_pairs)
 
 
-# R_all (2026-11-02/03, the paper's structure metric): the EQUAL-weight mean of the per-band station-pair difference
+# R_all (the paper's structure metric): the EQUAL-weight mean of the per-band station-pair difference
 # correlations over 0.1-1 / 1-2 / 2-3 / 3-5 / 5-10 / 10-20.4 km (20.4 km = the 144 px tile diagonal), so the far more
 # numerous long-range pairs do not dominate. Logged only when every bucket was scored (val.struct_bands).
 R_ALL_BUCKETS: tuple[str, ...] = ("100_1000", "1000_2000", "2000_3000", "3000_5000", "5000_10000", "10000_20400")
 R_ALL_BANDS_M: list[list[int]] = [[int(t.split("_")[0]), int(t.split("_")[1])] for t in R_ALL_BUCKETS]
-# R_sub (2026-11-16, the paper's R_pair): the same equal-weight mean over the three bands below 3 km (0.1-1 / 1-2 / 2-3 km),
+# R_sub (the paper's R_pair): the same equal-weight mean over the three bands below 3 km (0.1-1 / 1-2 / 2-3 km),
 # the scales a 3 km forecast cannot resolve. Logged next to R_all when those three buckets were scored.
 R_SUB_BUCKETS: tuple[str, ...] = R_ALL_BUCKETS[:3]
 
@@ -1989,7 +1987,7 @@ def _masked_fair_energy_score_groups(
     same RMS scale as ``sqrt_count`` but is pooled by coordinate count (the fair-CRPS
     pooling rule): the loss is then a per-coordinate number, invariant to station
     density and variable count, so CurlDiv weights / grad clipping / LR keep their
-    fCRPS meaning (added 2026-09-29 after the 4-var raw-ES arm ran at ~6x the fCRPS
+    fCRPS meaning (added after the 4-var raw-ES arm ran at ~6x the fCRPS
     scale). Callers pool these group scores for station DDP or per-patch DivCurl losses.
 
     Channel weights scale coordinates INSIDE both norms (w * error, not sqrt(w)

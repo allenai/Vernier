@@ -18,8 +18,8 @@ This is a long-running **poller**: point it at a training run directory and it
     target, so the trainer's resume path is always intact),
   * after ``final.pt`` is validated (all val passes concluded), runs ONE pass
     over the TEST split on ``best.pt`` — ONLY when ``test.enabled=true`` (DEFAULT
-    OFF since 2026-08-27: the test split is a finite resource; enable once the
-    model is stable — see wiki/evals.md) AND ``region.test`` is set — logged
+    OFF: the test split is a finite resource; enable once the
+    model is stable) AND ``region.test`` is set — logged
     under ``test/*`` in the same W&B run with knobs from ``cfg.test`` (each key
     defaults to its ``val.*`` twin), and
   * exits once ``final.pt`` (and the test pass, when applicable) is done.
@@ -193,7 +193,7 @@ def _discover(run_dir: Path, validated: set[int], max_steps: int, cfg: DictConfi
     predicate the inline path uses — so a standalone validator reproduces the inline
     cadence (dense early, sparse late) instead of validating every checkpoint the
     trainer happens to write. ``max_steps`` is always kept: the final model is scored
-    regardless of where the schedule's last rung lands (2026-09-01)."""
+    regardless of where the schedule's last rung lands."""
     cands: dict[int, Path] = {}
     for p in run_dir.glob("ckpt_*.pt"):
         s = _ckpt_step(p, max_steps)
@@ -245,7 +245,7 @@ def _copy_atomic(src: Path, dst: Path, *, best_metric: str, best_score: float) -
 # ---------------------------------------------------------------------------
 # One validation pass (sampled metrics + viz)
 
-# val/test `stations/{unique,hours}` exposure counters (wiki/metrics.md) are cheap to
+# val/test `stations/{unique,hours}` exposure counters are cheap to
 # compute but describe a FIXED val/test set — re-emitting them at every checkpoint's
 # val pass would just repeat the same numbers. Latched once per process (this module
 # is shared by the inline trainer path and the standalone validator, so either way
@@ -356,7 +356,7 @@ def _sample_validation(
     from vernier.twae import twae_from_cfg
 
     twae_thresholds = twae_from_cfg(cfg, regression=not distributional(cfg))
-    # val/test `stations/{unique,hours}` exposure (wiki/metrics.md): compute once per
+    # val/test `stations/{unique,hours}` exposure: compute once per
     # SPLIT per PROCESS (a fixed val/test set repeats the same numbers every pass —
     # see the module-level `_stn_exposure_done` latch above). `station_subset` mirrors the train loop's own lookup (vernier.train's main loop, same getattr chain).
     _exposure_key = "test" if str(cfg.get("eval_split", "val")) == "test" else "val"
@@ -741,7 +741,7 @@ def _wandb_media_payload(figs: list[tuple[str, Any]]) -> dict[str, Any]:
             payload[key] = [
                 _wandb_media(
                     fig,
-                    caption=getattr(fig, "_wwm_ensemble_caption", f"ensemble member {idx + 1}/{len(group)}"),
+                    caption=getattr(fig, "_ensemble_caption", f"ensemble member {idx + 1}/{len(group)}"),
                 )
                 for idx, fig in enumerate(group)
             ]
@@ -1029,7 +1029,7 @@ def run(run_dir: Path, cfg: DictConfig) -> None:
     if bool(OmegaConf.select(cfg, "val.searchlight.enabled", default=False)):
         raise NotImplementedError("val.searchlight: Searchlight inference is not part of this package yet")
 
-    # --- ONE-SHOT RESCORE (2026-09-24): `val.rescore=<ckpt>` (a file name in run_dir, e.g.
+    # --- ONE-SHOT RESCORE: `val.rescore=<ckpt>` (a file name in run_dir, e.g.
     # final.pt / best.pt / ckpt_0003000.pt) scores that ONE checkpoint with the CURRENT
     # metric set + CLI overrides (e.g. the stratified ladders) and exits. It is a READ-ONLY
     # visitor of a finished run: it never reads/writes val_state.json, never touches
@@ -1134,7 +1134,7 @@ def run(run_dir: Path, cfg: DictConfig) -> None:
                 # All val passes concluded. One-shot TEST pass first (when a test
                 # region exists and it hasn't run yet), on best.pt (fallback final.pt
                 # if val never produced a finite val/mse), then done.
-                _test_on = bool((cfg.get("test") or {}).get("enabled", False))  # DEFAULT OFF — wiki/evals.md
+                _test_on = bool((cfg.get("test") or {}).get("enabled", False))  # DEFAULT OFF
                 if not state.get("test_done") and _test_on and resolve_regions(cfg)["test"] is not None:
                     best = run_dir / "best.pt"
                     decision = ["test", max_steps, str(best if best.exists() else run_dir / "final.pt")]

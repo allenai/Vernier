@@ -5,16 +5,13 @@ config groups (model / data / fm / optim / trainer / logger). Flow-matching
 scheduling and the velocity target come from ``torchcfm``; the loss is a plain
 MSE against that target. One process per GPU under ``torchrun``.
 
-    # Smoke (CPU/1-GPU, dummy data, no wandb; each run gets a fresh timestamped
-    # dir so there's nothing to resume):
-    uv run wwm-train train trainer.max_steps=20 trainer.compile=false logger.mode=disabled
-
-    # Real California run:
-    uv run wwm-train california trainer.max_steps=20000
+    # Smoke (CPU or 1 GPU, no wandb; each run gets a fresh timestamped dir so
+    # there's nothing to resume):
+    python -m vernier.train vernier_det trainer.max_steps=20 trainer.compile=false logger.mode=disabled
 
     # Multi-GPU, single node:
-    torchrun --standalone --nproc_per_node=2 -m vernier.train \
-        california trainer.max_steps=20000 logger.mode=online
+    torchrun --standalone --nproc_per_node=8 -m vernier.train \
+        vernier_det run_name=my_det logger.mode=online
 
 The first positional argument is the experiment / master-config name
 (matches a YAML at ``configs/<name>.yaml``). Everything after is forwarded
@@ -988,8 +985,8 @@ def eval_flow_loss(
     cross-rank reduction while preserving the training objective's sum of
     per-stream losses.
 
-    NB the metric is emitted as ``train/flow_loss``, NOT ``val/*`` (renamed
-    2026-09-02): it is the TRAINING objective — the masked velocity MSE against the
+    NB the metric is emitted as ``train/flow_loss``, NOT ``val/*``:
+    it is the TRAINING objective — the masked velocity MSE against the
     FM interpolant, on the LIVE weights — merely evaluated on held-out data. The
     ``val/*`` namespace belongs to the sampled metrics the standalone validator
     produces from a checkpoint's EMA weights (val/mse, skill, struct, CRPS). Under
@@ -1162,7 +1159,7 @@ _IMG_METRIC_MIN_PX = 64
 # Wind-speed-stratified metrics: physical SPEED error pooled per wind-regime
 # STRATUM (scalars, `val_wind/<axis>/wind_speed/<metric>/<Wlll-hhh>`).
 #
-# Strata (revisited 2026-09-23, wiki/stratification.md): WMO Beaufort force boundaries
+# Strata: WMO Beaufort force boundaries
 # in m/s through F6 — F0/F1 merged at 0.5, isolating calm plus the whole-knot
 # (~0.514 m/s) obs quantization regime where the residual target is degenerate and
 # direction undefined — then the two NWS operational bands from NWSI 10-515 (16 May
@@ -1229,7 +1226,7 @@ _WS_VAR = "wind_speed"
 
 
 # ---------------------------------------------------------------------------
-# THERMO STRATIFICATION (2026-09-23; wiki/stratification.md) — the t2m / td analogue of
+# THERMO STRATIFICATION — the t2m / td analogue of
 # val_wind: the SIGNED physical error ``pred − obs`` (K) at station cells pooled per
 # regime, keys ``val_thermo/<axis>/<var>/<metric>/<label>``. Same two axes and the same
 # reading rules as wind (`bg` = strata from the raw HRRR background at the cell, honest
@@ -1292,7 +1289,7 @@ _THERMO_NS = "val_thermo"
 
 
 # ---------------------------------------------------------------------------
-# TERRAIN STRATIFICATION (2026-09-24; wiki/stratification.md) — the "does the physics
+# TERRAIN STRATIFICATION — the "does the physics
 # prior pay off where the terrain is complex?" ladder. Station cells are bucketed by
 # their ELEVATION ANOMALY dh = h_fine − smooth(h_fine) [m] (vernier.physics.thermo
 # .elevation_anomaly, the single geometric driver of the thermo prior: how far the
@@ -1541,8 +1538,7 @@ def ensure_landcover_child(cfg: DictConfig) -> tuple[str, ...]:
                 "x_dim": "x",
                 "y_dim": "y",
                 "grid_res_m": 100.0,
-                # nlcd_class_100m_v1016: rebuilt on the fine lattice, centre labels
-                # (make_nlcd_class_zarr.py; wiki/data/grid_registration.md)
+                # on the fine lattice, centre labels
                 "coord_offset_m": [0.0, 0.0],
                 "normalize": False,
                 "data_vars": {"nlcd": ["lc_class"]},
@@ -1595,7 +1591,7 @@ _PROX_DIST_LABELS: tuple[str, ...] = ("lt2km", "2-5km", "5-10km", "10-15km", "15
 _PROX_REACH_KM: tuple[float, ...] = (13.2, 24.0)
 _PROX_REACH_LABELS: tuple[str, ...] = ("in144reach", "in240reach_only", "beyond240reach")
 _PROX_LABELS: dict[str, tuple[str, ...]] = {"dist": _PROX_DIST_LABELS, "reach": _PROX_REACH_LABELS}
-# Station-NETWORK axis (opt-in val.trainprox_strat.network, owner 2026-11-18): the scored station's network category from its
+# Station-NETWORK axis (opt-in val.trainprox_strat.network): the scored station's network category from its
 # station-ID provider (non-mesonet ASOS / AWOS / ISD and NonFedAWOS = airport), on the same identity path as dist / reach.
 _PROX_NET_LABELS: tuple[str, ...] = ("airport", "raws", "cwop", "mesowest", "dot", "other")
 _PROX_LABELS["net"] = _PROX_NET_LABELS
@@ -1877,7 +1873,7 @@ _WS_ENS_MEAN_NS = "val_ens_mean/wind_speed_mean_members"  # + /<axis>/{bias,mae}
 def accum_wind_spread_strata(
     add, axis: str, ids: torch.Tensor, member_speed: torch.Tensor, obs_speed: torch.Tensor
 ) -> None:
-    """Spread-skill of the MEMBER speeds per wind stratum (2026-11-10): does the ensemble spread follow the
+    """Spread-skill of the MEMBER speeds per wind stratum: does the ensemble spread follow the
     wind regime? ``member_speed`` is ``(K,N)`` and ``obs_speed`` / ``ids`` ``(N,)`` at the paired station
     cells. Pools the member-speed variance (ddof 1) and the squared error of the mean member speed, the
     ``val_ens/wind_speed`` spread-skill definitions, under ``val_wind/<axis>/wind_speed/{_ens_var,
@@ -1918,17 +1914,17 @@ def accum_strata_crps(
     ssr: bool = False,
 ) -> None:
     """Ensemble fair CRPS per stratum, ``<base>/crps/<label>``, and with ``hrrr`` the background's MAE and bias on the
-    same cases, ``<base>/hrrr/phys/{mae,bias}/<label>`` (owner 2026-11-13: skill by HRRR bucket). With ``ens_mean``
+    same cases, ``<base>/hrrr/phys/{mae,bias}/<label>`` (skill by HRRR bucket). With ``ens_mean``
     the ensemble MEAN scored as a point forecast, ``<base>/ens_mean/phys/{bias,mae}/<label>``: the det's
-    ``<base>/phys/{bias,mae}/<label>`` on the member mean (owner 2026-11-13: "treat the ens mean to get the same
+    ``<base>/phys/{bias,mae}/<label>`` on the member mean ("treat the ens mean to get the same
     buckets as we did for the det"; a probabilistic rescore's own ``<base>/phys/*`` keys score member 0). For wind
     speed ``members`` are member SPEEDS, so the mean is the mean member speed (as val_ens_mean/wind_speed_mean_members).
     ``crps=False`` writes only the ensemble-mean keys (the lead ladder, whose CRPS lives in val_ens_lead_time).
     ``members`` (K, N), ``obs`` / ``hrrr`` / ``ids`` (N,) in physical units; ids -1 are excluded. On the ``obs`` axis
     the outcome selects the cases (improper: it favours over-forecasting the extremes), logged anyway so the ensemble
-    sits beside the det's obs-binned MAE (owner 2026-11-13); prefer the ``bg`` axis for skill. _combine_val_metrics
+    sits beside the det's obs-binned MAE; prefer the ``bg`` axis for skill. _combine_val_metrics
     keeps these for the populated strata (the member-0 bias count floor) like the other keys.
-    ``ssr`` (owner 2026-11-14) also pools the spread-skill sums per stratum, ``<base>/{_ens_var,_ensmean_se,_ens_m}/<label>``
+    ``ssr`` also pools the spread-skill sums per stratum, ``<base>/{_ens_var,_ensmean_se,_ens_m}/<label>``
     (member variance ddof 1, ensemble-mean squared error, K; as accum_wind_spread_strata), which _combine_val_metrics turns
     into ``<base>/{spread,ens_rmse,spread_skill}/<label>`` (finite-K corrected) for the val_thermo ladders."""
     if members.shape[0] < 2 or not (crps or ens_mean or hrrr is not None):
@@ -1966,15 +1962,15 @@ def accum_strata_crps(
 def accum_wind_ensmean_strata(
     add, axis: str, strat_speed: torch.Tensor, member_speed: torch.Tensor, obs_speed: torch.Tensor
 ) -> None:
-    """ENSEMBLE-MEAN speed error per wind stratum (2026-11-11, owner): the bias and MAE of the mean member speed,
+    """ENSEMBLE-MEAN speed error per wind stratum: the bias and MAE of the mean member speed,
     ``val_ens_mean/wind_speed_mean_members/<axis>/{bias,mae}/<W>``, on the det's val_wind ladder ``_WS_LABELS``
-    (owner 2026-11-13: the same buckets as the bucket twCRPS; Beaufort F0..F10+ with a pooled F8+ before). The
+    (the same buckets as the bucket twCRPS; Beaufort F0..F10+ with a pooled F8+ before). The
     ensemble-mean counterpart of the member-0 ``val_wind/<axis>/wind_speed/phys/{bias,mae}``.
     ``member_speed`` is ``(K,N)``; ``obs_speed`` and ``strat_speed`` (the observed speed on ``obs``, the raw HRRR
     speed on ``bg``) are ``(N,)`` at the paired station cells. _combine_val_metrics adds the station-hour count
     per stratum (``.../<axis>/count/<W>``) and applies no count floor. Enabled by val.wind_strat.ens_mean_beaufort
     (the train_job rescore). K = 1 is a deterministic forecast, its own ensemble mean: a det rescore reports the same
-    keys from its single forecast (2026-11-12, owner: "the buckets should work for deterministic and prob model
+    keys from its single forecast ("the buckets should work for deterministic and prob model
     rescores"), so det and prob rescores fill one table."""
     ids = _ws_bucket_ids(strat_speed, _WS_EDGES)
     sel = (ids >= 0) & torch.isfinite(obs_speed) & torch.isfinite(member_speed).all(0)
@@ -1996,7 +1992,7 @@ def accum_wind_ensmean_strata(
 # skill) pooled per lead BUCKET (scalars, `val_lead_time/<var>/<metric>/<Lxx-yy>`).
 # The validator rebuilds compressed by-lead line panels per (var, metric) from the
 # accumulated per-pass history in val_stats.jsonl (:func:`lead_step_lines`) —
-# resume-proof, since the jsonl is append-only. No 3-D surfaces (removed 2026-07-11).
+# resume-proof, since the jsonl is append-only. No 3-D surfaces.
 
 _LEAD_BUCKETS: tuple[tuple[int, int], ...] = ((1, 6), (7, 12), (13, 18), (19, 24), (25, 36), (37, 48))
 _LEAD_LABELS = tuple(f"L{a:02d}-{b:02d}" for a, b in _LEAD_BUCKETS)
@@ -2049,7 +2045,7 @@ def _lead_series(
     # rows) is deliberately NOT parsed — mixing units in one panel lies.
     key_re = re.compile(rf"^{split}_lead_time_(.+?)_(phys_mae|skill_an|skill_fc|skill)_(L\d{{2}}-\d{{2}})$")
     # crps moved OUT of {split}_lead_time/<var>/phys/ into {split}_ens_lead_time/<var>/
-    # 2026-09-02 (the val_ens/ rename, wiki/evals.md) — matched separately (both the NEW
+    # (the val_ens/ rename) — matched separately (both the NEW
     # shape and the OLD pre-rename phys_crps shape) and folded into the SAME "phys/crps"
     # panel below, so a run's history stays one continuous line across the rename.
     crps_re = re.compile(rf"^{split}_ens_lead_time_(.+?)_crps_(L\d{{2}}-\d{{2}})$")
@@ -2179,7 +2175,7 @@ def lead_step_lines(rows: list[dict], split: str = "val") -> list[tuple[str, Any
 
 def is_lead_bucket_key(k: str) -> bool:
     """True for the per-bucket lead scalars (``{val,test}_lead_time/<var>/mae/<Lxx-yy>``,
-    ``{val,test}_ens_lead_time/<var>/crps/<Lxx-yy>`` — crps moved here 2026-09-02, the
+    ``{val,test}_ens_lead_time/<var>/crps/<Lxx-yy>`` — crps moved here with the
     val_ens/ rename — and ``{val,test}_leadtime_{an,fc}/<var>/skill/<Lxx-yy>``) — kept in
     the payload (console + val_stats.jsonl history, which feeds the by-lead panels) but
     EXCLUDED from the wandb scalar log to avoid 6-panels-per-var×metric clutter."""
@@ -2192,7 +2188,7 @@ def _accum_station_exposure(
     compact: torch.Tensor, seen: torch.Tensor, hours: torch.Tensor, batch: dict, mask: torch.Tensor | None
 ) -> None:
     """One step's contribution to the ``{train,val,test}/stations/{unique,hours}``
-    exposure counters (wiki/metrics.md), IN PLACE — shared by the main train loop and
+    exposure counters, IN PLACE — shared by the main train loop and
     :func:`eval_sample_metrics` so both accumulate identically.
 
     ``compact`` is the split's ``StationSubset.compact_rank`` (raw station-array
@@ -2540,7 +2536,7 @@ def eval_sample_metrics(
     ws_on = bool(wind_strat and wind_strat.get("enabled", True) and ((not resid_like) or de_residualize))
     ws_axes = tuple(wind_strat.get("axes", ("bg", "obs"))) if wind_strat else ()
     # The ensemble-mean speed bias / MAE / station-hour count per Beaufort stratum F0..F10+ (rescore only:
-    # train_job sets val.wind_strat.ens_mean_beaufort; 2026-11-11 owner).
+    # train_job sets val.wind_strat.ens_mean_beaufort).
     ws_ens_bf = ws_on and bool(wind_strat and wind_strat.get("ens_mean_beaufort", False))
     # Wind direction report (val_wind/dir/*, val_wind/vwd/*): independent of the stratified
     # ladder, same physical-units gate. Scored only where the observed speed clears
@@ -2577,7 +2573,7 @@ def eval_sample_metrics(
         means, second moments, cross moment of prediction p and obs r) — _combine
         derives the phase/amplitude split ``val/<var>/phys/std_ratio`` (σ_pred/σ_obs,
         the amplitude arbiter against real observations) and ``val/<var>/phys/corr``
-        (placement). MSE = bias² + (σ_p−σ_r)² + 2σ_pσ_r(1−ρ). See wiki/evals.md."""
+        (placement). MSE = bias² + (σ_p−σ_r)² + 2σ_pσ_r(1−ρ)."""
         per_var_mask = mask is not None and mask.shape[1] == pred.shape[1]
         for i, vn in enumerate(recon_vars):
             mi = mask[:, i : i + 1] if (per_var_mask and mask is not None) else mask
@@ -2903,7 +2899,7 @@ def eval_sample_metrics(
                 {k: v[0] for k, v in ph_corr.items()} if fgn_ensemble else {k: v[:B_sub] for k, v in ph_corr.items()}
             )
             gen_fe = corr_m0.get(primary, gen_fe_total)
-        # The same correction averaged over the E members (2026-10-29): feeds val_ens_mean/<var>/imprint2/*, the
+        # The same correction averaged over the E members: feeds val_ens_mean/<var>/imprint2/*, the
         # imprint of the delivered ensemble mean (member 0 alone carries the per-member noise's edges too).
         # gen_fe_mem: the E members' corrections, member-major (E, B, C, T, H, W), for val_ens/<var>/spread_local_frac.
         gen_fe_ens: torch.Tensor | None = None
@@ -2990,7 +2986,7 @@ def eval_sample_metrics(
             if gen_fe_ens is not None:
                 gen_fe_ens, gen_fe_mem = _sp, None
         if gen_fe_mem is not None:
-            # val_ens/<var>/spread_local_frac (2026-10-29): the share of the member-deviation energy (member − ensemble
+            # val_ens/<var>/spread_local_frac: the share of the member-deviation energy (member − ensemble
             # mean of the correction, full grid, model z-space) that a per-member, per-sample, per-frame TILE-WIDE fit
             # a·(ens mean − its tile mean) + b does not explain: 1 = members differ only in local features, 0 = only in
             # a global rescaling / offset of the ensemble mean. Pooled as Σ residual² / Σ deviation².
@@ -3049,7 +3045,7 @@ def eval_sample_metrics(
         # the obs EXACTLY at station cells and every metric scores the COMPOSED
         # product U(μ) + s·r̂. val/hrrr/* stays on the raw forecast (cross-run
         # comparable); the deterministic product's own metrics are the val_mean/*
-        # per-head breakout (both μ flavors, unified 2026-07-23).
+        # per-head breakout (both μ flavors).
         hrrr_raw = hrrr
         hrrr_full = hrrr  # full mean-variable channel set (uv master: 4ch); funnels below use FM slices
         # The raw background in physical units on the target grid, computed once per batch:
@@ -3334,7 +3330,7 @@ def eval_sample_metrics(
         # A station mask is REQUIRED, not optional: off-station the eval-space target IS
         # the background, so scoring there would compare the model against the background
         # rather than against observations — the exact failure that retired the
-        # primary-target image metrics in the 2026-07-22 hygiene pass. Likewise the
+        # primary-target image metrics. Likewise the
         # per-batch background check mirrors `_to_phys`'s own condition (see ws_on).
         _ws_ok = ws_on and mask is not None and ((not resid_like) or _bg(hrrr)[0] is not None)
         if _ws_ok and (s_obs := wind_speed_of(obs_phys, recon_vars)) is not None:
@@ -3357,7 +3353,7 @@ def eval_sample_metrics(
                     _accum_wind("bg", ids_bg, s_bg, s_obs, m_ws, tag="hrrr/")  # skill_fc fuel
             if "obs" in ws_axes:
                 # The obs axis pools model AND raw-HRRR errors in bins of the OBSERVED speed: per-bin skill_fc and
-                # HRRR's own bias (paper Figure 3d/e, owner 2026-11-12 "update d to also use observations"). Read the
+                # HRRR's own bias (paper Figure 3d/e). Read the
                 # truth-selected caveat at _finish_strata.
                 ids_ws_obs = _ws_bucket_ids(s_obs)
                 _accum_wind("obs", ids_ws_obs, s_gen, s_obs, m_ws)
@@ -3372,7 +3368,7 @@ def eval_sample_metrics(
                     accum_wind_ensmean_strata(_add, "obs", _so, _sp[None], _so)
                 if "bg" in ws_axes and s_bg is not None:
                     accum_wind_ensmean_strata(_add, "bg", s_bg[m_ws].float(), _sp[None], _so)
-        # Wind direction + VWD (val_wind/dir/*, val_wind/vwd/*; wiki/stratification.md). The
+        # Wind direction + VWD (val_wind/dir/*, val_wind/vwd/*). The
         # component skill mixes magnitude and direction and rewards hedging (under direction
         # uncertainty the MSE-optimal vector is shorter), so direction error (degrees) and
         # |V_pred − V_obs| are scored separately at station cells whose observed speed clears
@@ -3514,7 +3510,7 @@ def eval_sample_metrics(
                     s_stn = float(_fe[:, i][mi].sum())
                     _add(f"val/{vn}/_fineband_stn{_sfx}", s_stn, n_stn)
                     _add(f"val/{vn}/_fineband_bg{_sfx}", float(_fe[:, i].sum()) - s_stn, float(mi.numel()) - n_stn)
-        # IMPRINT monitor (2026-10-22, wiki/imprint.md): share of the correction's fine-band energy (2 finest
+        # IMPRINT monitor: share of the correction's fine-band energy (2 finest
         # octaves, 200-800 m) on the 10 % of pixels (per sample) where a static input changes most — the surface
         # embedding (`aef`) and the terrain. 0.10 = no co-location; field / road / tile edges copied from the
         # embedding into the wind push it up. _combine derives val/<var>/imprint/<src>_edge_share.
@@ -3531,7 +3527,7 @@ def eval_sample_metrics(
                     for j, _lab in enumerate(("200_400", "400_800", "800_1600", "1600_3200")):
                         _add(f"val/{vn}/_imprint_edge_{_src}@{_lab}", float(_on_o[j, i]), 1.0)
                         _add(f"val/{vn}/_imprint_all_{_src}@{_lab}", float(_all_o[j, i]), 1.0)
-        # IMPRINT v2 (2026-10-22 reviews): per-tile lifts on EMBEDDING-ONLY edges (not terrain, not NLCD z0), flat-tile
+        # IMPRINT v2: per-tile lifts on EMBEDDING-ONLY edges (not terrain, not NLCD z0), flat-tile
         # stratum, shuffled-edge null, physical excess, across-edge jump ratio, and the along/cross-wind split and
         # upwind/downwind asymmetry against the prior wind -> val/<var>/imprint2/* and val/wind/imprint2/* (tile means).
         _emb = cond_streams.get("aef") if cond_streams else None
@@ -3584,7 +3580,7 @@ def eval_sample_metrics(
                     )
                     if _vn2 is not None:
                         _add(f"{_pfx}/{_vn2}/imprint2/{_rest}", float(_sm), float(_n))
-        # Per-head breakout — UNIFIED across the two μ flavors (2026-07-23): the
+        # Per-head breakout — UNIFIED across the two μ flavors: the
         # deterministic mean product (joint: U(μ̃) from the co-trained head; frozen:
         # the mu_ckpt regressor's μ — the former val/*/skill_mu family) and the
         # composed sample are BOTH scored against STATION OBS in PHYSICAL units as
@@ -3676,7 +3672,7 @@ def eval_sample_metrics(
         # val.mean_psd: the set-mean radial PSD of the model, the prior (target grid) and the coarse hrrr
         # conditioner / analysis reference (NATIVE spacing, so their curves stop at the coarse Nyquist). The model
         # curve is the generated field on a deterministic run and the K-member ENSEMBLE MEAN field under
-        # val.crps_members=K (owner decision 2026-11-04: the mean, not member 0, for probabilistic checkpoints).
+        # val.crps_members=K (the mean, not member 0, for probabilistic checkpoints).
         if _psd_acc is not None:
             if ens_mean_phys is not None:
                 _psd_acc.add(
@@ -3782,7 +3778,7 @@ def eval_sample_metrics(
                 ).items():
                     _add(k, num, cnt)
         # (Primary-target image metrics — val/{psnr,ssim,ms_ssim,lpips} + per-var —
-        # removed 2026-07-22: off-station the eval-space target IS the background, so
+        # removed: off-station the eval-space target IS the background, so
         # these scored similarity to the smooth mean and rewarded blur. Texture is
         # scored against the dense sim (val_sims/*, below); pooled MSE/MAE/skill and
         # every phys/* metric are unaffected.)
@@ -3814,7 +3810,7 @@ def eval_sample_metrics(
             def _ens_ladders(
                 vn: str, cells: torch.Tensor, mem: torch.Tensor, ob: torch.Tensor, bg: torch.Tensor | None
             ) -> None:
-                """Rescore-only ensemble keys on the det's relief / land-cover / lead ladders (owner 2026-11-13): CRPS,
+                """Rescore-only ensemble keys on the det's relief / land-cover / lead ladders: CRPS,
                 ensemble-mean bias / MAE and HRRR's on the same cases. ``cells`` (B, T, H, W) are the station cells
                 ``mem`` (K, N) / ``ob`` / ``bg`` (N,) were gathered from, in the same order."""
                 for fam, labels_, ids_, _vars in _band_strata:
@@ -3865,7 +3861,7 @@ def eval_sample_metrics(
                             bg_speed = s_bg_ws[:, 0][wind_mask].float()
                             accum_wind_ensmean_strata(_add, "bg", bg_speed, member_speed, obs_speed)
                     if ws_ens_bf:
-                        # The det's other speed ladders on the ensemble (owner 2026-11-13): observed speed, relief,
+                        # The det's other speed ladders on the ensemble: observed speed, relief,
                         # land cover, lead; HRRR's speed on the same cells for its MAE / bias.
                         _sbg = wind_speed_of(bg_raw_p, recon_vars) if bg_raw_p is not None else None
                         _hw = _sbg[:, 0][wind_mask].float() if _sbg is not None else None
@@ -3947,7 +3943,7 @@ def eval_sample_metrics(
                     cp = crps_fair_map(mp, yp)
                     _add(f"val_ens/{vn}/crps", float(cp.sum()), float(cp.numel()))
                     if ws_ens_bf:
-                        # The det's other ladders on the ensemble (owner 2026-11-13): observed temperature, relief, land
+                        # The det's other ladders on the ensemble: observed temperature, relief, land
                         # cover, lead — CRPS, ensemble-mean bias / MAE and HRRR's on the same cases.
                         _bv = (
                             bg_raw_p[:, i][mi].float()
@@ -4595,7 +4591,7 @@ def render_val_samples(
         # figure row (+ quiver + green RAPSD curve) between stations and generated.
         mean_viz = None
         if _mu1["abs"] is not None:
-            # Frozen-μ flavor (unified 2026-07-23): the mu_ckpt regressor's μ fills the
+            # Frozen-μ flavor: the mu_ckpt regressor's μ fills the
             # SAME Mean μ figure row (+ quiver + green RAPSD curve) as the joint head.
             mean_viz = _mu1["abs"].float()
         s_viz = {**s, "lr": hrrr_phys, "stations_x": station_phys}  # every raw tensor is product-length
@@ -5132,7 +5128,7 @@ def render_val_samples(
         for fno, fig in zip(fig_frames, figs or []):
             if is_fgn or not regression:
                 index = frame_indices.get(fno, 0)
-                fig._wwm_ensemble_caption = _ensemble_viz_label(index, len(gen_phys_members) - 1)
+                fig._ensemble_caption = _ensemble_viz_label(index, len(gen_phys_members) - 1)
                 frame_indices[fno] = index + 1
             out.append((f"val/samples/{drawn}_t{fno:02d}", fig))
         drawn += 1
@@ -5481,7 +5477,7 @@ def _combine_val_metrics(
     _skill("val/mse", "val/an_ref/mse", "val/skill/an")
     for k in [k for k in out if k.startswith("val/an_ref/")]:
         out.pop(k)
-    # Metric hygiene (2026-07-22): the per-var EVAL-SPACE pointwise set duplicates the
+    # Metric hygiene: the per-var EVAL-SPACE pointwise set duplicates the
     # physical val/<var>/phys/* family in units that change with the residual z-space,
     # and the val/hrrr/* baseline is constant across training — both are FUELS for the
     # skill ratios above, consumed here (pooled val/{mse,mae} stay: overall-skill fuel
@@ -5561,7 +5557,7 @@ def _combine_val_metrics(
             for k in [k for k in out if k.startswith(f"{base}/") and k.rsplit("/", 1)[-1] == lab]:
                 out.pop(k)
         # skill_fc = 1 − mse(model)/mse(background) WITHIN the stratum. On the `bg` axis the strata are
-        # defined by neither side's error. On `obs` (paper Figure 3d, owner 2026-11-12) the bins are
+        # defined by neither side's error. On `obs` (paper Figure 3d) the bins are
         # truth-selected: a forecast's error there is its conditional error given the observation, which
         # favours the over-predictor in the high bins (and the under-predictor in the low ones) — read it as
         # such; it publishes no skill_fc_min summary scalar.
@@ -5629,7 +5625,7 @@ def _combine_val_metrics(
             out.pop(f"{g}/hrrr/mse", None)
     if any(k.startswith("val_wind/bg/dir/") for k in out):
         _finish_strata("val_wind/bg/dir", _WS_LABELS, ws_min, summary_from=_WS_SUMMARY_FROM, ramp=None)
-    # Spread-skill per thermo stratum (owner 2026-11-14: "how SSR changes over obs and forecast buckets" for t2m / td):
+    # Spread-skill per thermo stratum ("how SSR changes over obs and forecast buckets" for t2m / td):
     # accum_strata_crps(ssr=True) pools the member variance, the ensemble-mean squared error and K per label, as
     # accum_wind_spread_strata does for wind; spread * sqrt(1 + 1/K) / ens_rmse like val_ens/<v>/spread_skill.
     for key in [k for k in out if k.startswith(f"{_THERMO_NS}/") and "/_ens_var/" in k]:
@@ -5688,7 +5684,7 @@ def _combine_val_metrics(
             out[f"val_sims/{vn}/nse"] = 1.0 - out[f"val_sims/{vn}/mse"] / var
         out.pop(f"val_sims/{vn}/mse", None)
     out.pop("val_sims/mse", None)
-    # (skill_vs_sims removed 2026-07-22 with its val/sims_at_stn/* fuel — a
+    # (skill_vs_sims removed with its val/sims_at_stn/* fuel — a
     # model-independent constant baseline that was re-logged every step.)
     # PHASE/AMPLITUDE (Taylor) split from pooled moments — every key group carrying the
     # `_pm1/_pm2/_rm1/_rm2/_pr` suffixes (p = prediction, r = reference) yields
@@ -5698,7 +5694,7 @@ def _combine_val_metrics(
     # station-side `val/<var>/phys/*` (reference = obs at station cells — the amplitude
     # arbiter against real observations) and the banded `val_sims/<var>/<band>/*`
     # (reference = the dense sim per à-trous octave). Pooled Σ/Σcount moments, so the
-    # values equal one pass over the concatenated val set. Details: wiki/evals.md.
+    # values equal one pass over the concatenated val set.
     for base in sorted({k[: -len("/_pm1")] for k in out if k.endswith("/_pm1")}):
         mom = [out.pop(f"{base}/{suf}", None) for suf in ("_pm1", "_pm2", "_rm1", "_rm2", "_pr")]
         pm1, pm2, rm1, rm2, pr = mom
@@ -5774,7 +5770,7 @@ def _combine_val_metrics(
     # finite-E-corrected ratio spread·sqrt(1+1/E)/ens_rmse — ≈1 for a reliable ensemble, «1 =
     # under-dispersive/collapsed (the prior-as-mean failure mode to watch), »1 = over-
     # dispersive. E recovered from the pooled _ens_m accumulator. Keyed on the suffix, so
-    # this follows val_ens/ automatically (renamed from val/<var>/phys/ 2026-09-02).
+    # this follows val_ens/ automatically (renamed from val/<var>/phys/).
     for base in sorted({k[: -len("/_ens_var")] for k in out if k.endswith("/_ens_var")}):
         ev = out.pop(f"{base}/_ens_var", None)
         se = out.pop(f"{base}/_ensmean_se", None)
@@ -5792,7 +5788,7 @@ def _combine_val_metrics(
     # increments spread smoothly; a value drifting » 1 across checkpoints = fine-scale
     # energy pinned at station pixels (bullseyes / memorization) — cross-check against
     # a spatially disjoint (checkerboard) val split before acting.
-    # Since 2026-10-14 the pools hold the model's own correction (delta_z on phys-head
+    # The pools hold the model's own correction (delta_z on phys-head
     # runs); the *_total twins keep the old definition (the delivered prediction,
     # prior + correction on phys-head runs; identical to the headline otherwise).
     for sfx in ("", "_total"):
@@ -5806,7 +5802,7 @@ def _combine_val_metrics(
                 # damped out; rising across checkpoints = a real noisiness regression.
                 out[f"{base}/fineband_bg{sfx}"] = bg
     # IMPRINT: fine-band energy of the correction on the strongest static edges over its total
-    # (accumulated in eval_sample_metrics); 0.10 = no edge preference. See wiki/imprint.md.
+    # (accumulated in eval_sample_metrics); 0.10 = no edge preference.
     for src in ("aef", "terrain"):
         for sfx in ("", "@200_400", "@400_800", "@800_1600", "@1600_3200"):
             tag = f"/_imprint_edge_{src}{sfx}"
@@ -5887,7 +5883,7 @@ def _val_ensemble_size(cfg: DictConfig) -> int:
     """The validation ensemble size: ``val.crps_members`` when the pass draws CRPS members,
     else 1. Mirrors the in-loop ``do_crps`` gate (``validate_flow_loss``): ordinary regressors
     (``objective=regression``) have no ensemble — only FGN regression (``fgn.enabled`` and not
-    ``fgn.deterministic``) draws members. Before the 2026-10-19 audit (M4) deterministic runs
+    ``fgn.deterministic``) draws members. Deterministic runs once
     divided the forward batch by ``crps_members`` anyway and validated at batch 40, not 160."""
     crps = int(cfg.val.get("crps_members", 0))
     regression = str(cfg.get("objective", "fm")) == "regression"
@@ -6090,11 +6086,11 @@ def prior_extra_meta_keys(cfg: DictConfig) -> tuple[str, ...]:
     Empty unless the prior is active (``phys.target=prior`` OR ``prior.as_mean``)
     and ``prior.diurnal_c > 0``. Callers pass
     the result to ``build_loader(..., extra_meta_keys=...)``; the loader emits them
-    from the raw meta dict without feeding them to the model (wiki/prior.md)."""
+    from the raw meta dict without feeding them to the model."""
     if not prior_spec_active(cfg):
         return ()
     # hrrr_wind_frame=earth: the wind physics rotates earth<->grid by each sample's centre
-    # longitude, so `lon` ships whenever the prior is active (wiki/data/wind_frame.md).
+    # longitude, so `lon` ships whenever the prior is active.
     frame_keys: tuple[str, ...] = ("lon",) if cfg_wind_frame(cfg) == "earth" else ()
     pc = cfg.get("prior", {}) or {}
     if float(pc.get("diurnal_c", 0.0)) > 0:
@@ -6307,12 +6303,12 @@ def prior_cfg_allowed_keys() -> dict[str, frozenset[str]]:
 # Keys that existed on a master config once and were retired: a saved cfg.yaml from that era still carries them. They
 # are accepted ONLY while unset (null) — a run that actually set one used a mechanism this code no longer has.
 _RETIRED_KEYS: dict[str, str] = {
-    "phys_head.power_reg": "two-sided log band-power regulariser, retired 2026-10-22 (wiki/losses.md); use phys_head.spec_weight",
+    "phys_head.power_reg": "two-sided log band-power regulariser, retired; use phys_head.spec_weight",
     "phys_head.power_reg_gain": "gain of the retired phys_head.power_reg",
 }
 
 
-# Retired phys_head keys (2026-11-03 final-S2 port): the campaign branches' thermo spectral ceiling and EO-term penalty
+# Retired phys_head keys: an earlier thermo spectral ceiling and EO-term penalty
 # were not ported. Saved run configs still carry them at their OFF values (e.g. spec_thermo_weight: 0.0 via the wspec
 # recipes), so they are accepted while the term is off (weight 0 / null) and refused otherwise.
 _RETIRED_PHYS_HEAD_KEYS: dict[str, str] = {
@@ -6329,7 +6325,7 @@ def check_prior_cfg_keys(cfg: DictConfig) -> None:
     """Refuse unknown keys under ``prior`` / ``prior.thermo`` / ``phys_head``. build_prior_spec
     reads every constant with ``.get(key, default)``, so a misspelled key in a prior_catalog
     entry (``rough_gama: 0.74``) used to be ignored and the run trained at the OLD constant
-    with nothing in the log (2026-10-19 training-path audit, M6). Raises ``ValueError`` naming
+    with nothing in the log. Raises ``ValueError`` naming
     each offending key; called from :func:`build_prior_spec` whenever the prior is active."""
     allowed = prior_cfg_allowed_keys()
     unknown: list[str] = []
@@ -6364,7 +6360,7 @@ def check_prior_cfg_keys(cfg: DictConfig) -> None:
 
 
 def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: torch.device, *, verbose=False):
-    """Differentiable physics-prior spec (``cfg.prior``; wiki/prior.md): everything
+    """Differentiable physics-prior spec (``cfg.prior``): everything
     the per-batch GPU-side prior computation needs, resolved ONCE at startup —
     variable indices, de/re-normalization stats tensors, grid geometry, and the
     :class:`vernier.physics.WindPriorConfig`. Active iff ``phys.target=prior``;
@@ -6854,7 +6850,7 @@ def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: tor
         # (`bg_lift`, physical, target grid) — the SAME field the residual target subtracted —
         # instead of a second upsample of the cropped coarse stream.
         "exact_bg": bool(cfg.get("hrrr_registered", False)),
-        # hrrr_wind_frame (wiki/data/wind_frame.md): "earth" = the batch winds are earth-relative
+        # hrrr_wind_frame: "earth" = the batch winds are earth-relative
         # and the wind physics rotates them to the grid frame for the solve and back, using each
         # sample's centre longitude (batch["lon"], shipped by prior_extra_meta_keys).
         "wind_frame": cfg_wind_frame(cfg),
@@ -6891,7 +6887,7 @@ def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: tor
             f"[prior] GPU-side physics target: uv_idx={spec['uv_idx']} dx={spec['dx']}m "
             f"upsample={spec['upsample_mode']} H0={pcfg.H0} dT0={pcfg.stab_dT0} "
             f"thermo_child={'on' if thermo_key else 'off'} gain={spec['gain']} "
-            f"— calibrate the scalars with scripts/calibrate_prior.py before trusting them (wiki/prior.md)"
+            f"— calibrate the scalars before trusting them"
         )
         if thermo_active:
             print(
@@ -7656,7 +7652,7 @@ def run(cfg: DictConfig) -> None:
         print(model)
     # BatchNorm stays PER-GPU (standard DDP): with the large per-GPU batch its statistics are near-identical
     # to global ones (2-GPU vs 1-GPU grad norms within ~1e-3). Global-statistics variants were removed
-    # (2026-10-14): any eager region (graph break) inside the compiled DDP model — SyncBatchNorm, a
+    #: any eager region (graph break) inside the compiled DDP model — SyncBatchNorm, a
     # compiler.disable'd module — gave NaN gradients in all but the last block's parameters at init.
     raw_model = model
     _cond_up = str(cfg.get("cond_upsample_mode", cfg.get("residual_mode", "nearest")))
@@ -7925,7 +7921,7 @@ def run(cfg: DictConfig) -> None:
     # per-channel multipliers in the masked loss numerator.
     lw, noise, stream_vars, loss_mult, chan_w = build_loss_weighting(cfg, raw_model, device, verbose=is_main(rank))
     prior_spec = build_prior_spec(cfg, raw_model, stream_vars, noise, device, verbose=is_main(rank))
-    # --- deterministic wind physics head (cfg.phys_head; wiki/physics/head/wind_head.md) ---
+    # --- deterministic wind physics head (cfg.phys_head) ---
     ph_spec = build_phys_head_spec(cfg, prior_spec, raw_model, verbose=is_main(rank))
     derived_spec = build_derived_loss_spec(
         cfg,
@@ -8172,11 +8168,11 @@ def run(cfg: DictConfig) -> None:
                     t_idx = _indexed_time(train_idx, train_noise_seed, device, targets[primary].dtype)
                 else:
                     x0s = {k: torch.randn_like(v) for k, v in targets.items()}
-            # Const-scale guardrail (wiki/forecast.md §2): per-var σ of the z-scored
+            # Const-scale guardrail: per-var σ of the z-scored
             # μ-residual at station cells should sit in ~[0.3, 3]; drift means the
             # const scales need re-deriving (derive_residual_scale), never a stats run.
-            # Logged under the SAME key as the joint flavor (train/mean/sigma_r/*,
-            # unified 2026-07-23) — one dashboard panel serves both μ sources.
+            # Logged under the SAME key as the joint flavor (train/mean/sigma_r/*)
+            # — one dashboard panel serves both μ sources.
             if regression:
                 # Deterministic baseline: the PRIMARY xt carries the upsampled hrrr
                 # background (regression_inputs — all-zero xt gradient-deadlocks the
@@ -8521,7 +8517,7 @@ def run(cfg: DictConfig) -> None:
                     if float(cfg.trainer.get("grad_skip_factor", 0.0) or 0.0) > 0.0:
                         payload["train/skipped_steps_total"] = skipped_steps
                     # --- warn/ namespace: slow-degradation counters and residual trends
-                    # (TOP-LEVEL, not train/-prefixed — definitions in wiki/metrics.md) ---
+                    # (TOP-LEVEL, not train/-prefixed) ---
                     if (fmf := batch.get("fc_missing_frac")) is not None:
                         warn_totals["fc_missing"] += float((fmf > 0).sum())
                         payload["warn/fc_missing_frac"] = float(fmf.float().mean())

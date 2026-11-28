@@ -1,5 +1,5 @@
 # checkerboard_conus (s9) TEST cells in the 2026 operational window: space AND time held out for the
-# spatial-split model (owner 2026-11-16: run the spatial-holdout model on the operational comparison).
+# spatial-split model (the spatial-holdout model on the operational comparison).
 # Same ROI as checkerboard_conus_test; that file pins the 2017-2025 TOI, which wins over a CLI
 # split.test.toi (build_split_spec), so the 2026 window needs its own region file.
 roi_file: assets/splits/checkerboard_conus/s9/test.geojson

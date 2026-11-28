@@ -364,7 +364,7 @@ class SongUNet(nn.Module):
 class SongUNetFM(nn.Module):
     """MSEncoder-interface adapter around a 2D :class:`SongUNet`.
 
-    Exposes the attributes the wwm pipeline reads from a model
+    Exposes the attributes the training pipeline reads from a model
     (``input_configs``, ``node_defs``, ``output_channels``, ``adaln_embedder``)
     and the MSEncoder forward signature ``(xt, t, metadata=None, **data_inputs)``.
 

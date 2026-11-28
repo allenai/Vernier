@@ -18,7 +18,7 @@ class _Flaky:
     def __getitem__(self, q):
         self.calls.append(q)
         if len(self.calls) <= self.fail_times:
-            raise TransientReadError("weka hiccup")
+            raise TransientReadError("storage hiccup")
         return {"ok": q}
 
 

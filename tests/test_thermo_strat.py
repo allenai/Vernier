@@ -1,7 +1,7 @@
-"""t2m / td stratified station metrics (val_thermo/*; vernier/train.py, 2026-09-23) — the
+"""t2m / td stratified station metrics (val_thermo/*; vernier/train.py) — the
 thermo analogue of tests/test_wind_strat.py. Edges anchor to published operational
 criteria (NWS Freeze Warning / Frost Advisory band, NWS dew-point comfort scale, ETCCDI
-TR / SU / TX35); see wiki/stratification.md."""
+TR / SU / TX35)."""
 
 from __future__ import annotations
 

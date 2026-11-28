@@ -1,4 +1,4 @@
-"""HRRR wind frame (vernier/data/wind_frame.py, wiki/data/wind_frame.md): the grid->earth angle,
+"""HRRR wind frame (vernier/data/wind_frame.py): the grid->earth angle,
 the rotation, the loader-side rotation at the read, the frame plumbing and its guards."""
 
 from __future__ import annotations

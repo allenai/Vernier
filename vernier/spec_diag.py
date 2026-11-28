@@ -19,8 +19,8 @@ from __future__ import annotations
 
 import torch
 
-# (100, 800): the owner's imprint band of 2026-11-02; on the 100 m grid it holds every wavelength from the ~141 m diagonal
-# Nyquist up to 800 m. (200, 800): the imprint HEADLINE from 2026-11-06 -- the span of the wind spectral ceiling's bands
+# (100, 800): the imprint band; on the 100 m grid it holds every wavelength from the ~141 m diagonal
+# Nyquist up to 800 m. (200, 800): the imprint HEADLINE -- the span of the wind spectral ceiling's bands
 # (phys_head.spec_bands_m of the S2 recipe: 200-400 / 400-600 / 600-800 m), so the imprint is read on the same scales the
 # loss caps; (100, 800) is kept for continuity with the evals scored before. New bands are appended last so the earlier
 # bands keep their positions.
@@ -80,7 +80,7 @@ def _r2(y: torch.Tensor, X: torch.Tensor) -> torch.Tensor:
     G = G + lam[:, None, None] * torch.eye(p, dtype=G.dtype, device=G.device)
     # solve_ex never raises: a system that is still singular, or non-finite (e.g. NaN principal components of an
     # embedding tile with no data), explains nothing measurable -> NaN, so the tile drops out of the pool. CPU LAPACK
-    # already returned NaN for these; cuSOLVER raised and killed the AlphaEarth eval (2026-11-04).
+    # already returned NaN for these; cuSOLVER raised and killed the AlphaEarth eval.
     beta, info = torch.linalg.solve_ex(G, X.mH @ y.unsqueeze(-1))
     res = y.unsqueeze(-1) - X @ beta
     r2 = 1.0 - (res.abs() ** 2).sum((1, 2)) / (y.abs() ** 2).sum(1).clamp_min(1e-30)

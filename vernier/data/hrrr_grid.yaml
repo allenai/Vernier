@@ -31,13 +31,12 @@ crs:
 #   which put x_min 53.08 m west of the true corner (y_min 0.08 m north); every bound moved by
 #   (+53.08, -0.08) m. The HRRR stores' x/y (fix_hrrr_coords / gridded_convert2zarr, from the GRIB
 #   attrs) were always exact; the yaml now matches them. tests/data/test_grid_lattice.py pins it.
-#   The 100 m stores built from the old extent sit on its lattice (wwm/data/grid_lattice.py,
-#   wiki/data/grid_registration.md).
+#   The 100 m stores built from the old extent sit on its lattice (vernier/data/grid_lattice.py).
 # fine_lattice: THE 100 m lattice of every fine store, the station raster and each fine child's cut
-#   (grid_registration: lattice; wwm/data/grid_lattice.py Lattice.fine). Cell edges at
+#   (grid_registration: lattice; vernier/data/grid_lattice.py Lattice.fine). Cell edges at
 #   (x_edge + 100 i, y_edge + 100 j) = the pre-2026-10-14 extent corner (53.08 m west / 0.08 m north of
 #   the true HRRR corner above). Terrain, WindNinja and ECOSTRESS were built on it, so it is anchored
-#   there (option D, 2026-10-16) instead of on the exact HRRR refinement: WindNinja / ECOSTRESS stay
+#   there (option D) instead of on the exact HRRR refinement: WindNinja / ECOSTRESS stay
 #   bit-exact. HRRR itself is placed by coordinates (register_coarse) and does not need to nest.
 fine_lattice:
   res_m: 100.0

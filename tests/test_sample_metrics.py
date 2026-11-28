@@ -125,7 +125,7 @@ def test_combine_val_metrics_pools_and_derives_skill():
     assert out["val/skill/fc"] == 0.5 and out["val/t2m/skill/fc"] == 0.75  # 1-2/4, 1-2/8
     # never a bare `skill`: a skill score has to name its baseline
     assert "val/skill" not in out and "val/t2m/skill" not in out
-    # 2026-07-22 hygiene: the per-var eval-space set and the constant hrrr baseline are
+    # The per-var eval-space set and the constant hrrr baseline are
     # fuels for the skills above — consumed, not published.
     for gone in ("val/t2m/mse", "val/t2m/bias", "val/t2m/crps", "val/hrrr/mse", "val/hrrr/t2m/mse"):
         assert gone not in out, gone
@@ -141,7 +141,7 @@ def test_combine_val_metrics_empty_sample_is_flow_only():
 
 def test_combine_val_metrics_derives_sims_nse():
     """Sims target: val_sims/<v>/nse = 1 - MSE(model,sims)/Var(sims) dense (Var from the
-    _m1/_m2 moments). The moments AND the mse fuel are consumed (2026-07-22 hygiene) —
+    _m1/_m2 moments). The moments AND the mse fuel are consumed —
     nse/mae/bias/crps stay public; no vs-HRRR sims skill; 'sims' doesn't leak into Set 1."""
     from vernier.train import _combine_val_metrics
 
@@ -707,7 +707,7 @@ def test_combine_derives_spread_skill_and_bullseye():
 
     # Pooled accumulators: mean ens_var = 4 (spread 2), mean ensmean_se = 4 (ens_rmse 2),
     # E = 8 members -> spread_skill = 2*sqrt(1+1/8)/2. Bullseye: stn mean 2 / bg mean 0.5 = 4.
-    # ensemble fuel lives under val_ens/ (renamed 2026-09-02, was val/<var>/phys/); bullseye
+    # ensemble fuel lives under val_ens/ (was val/<var>/phys/); bullseye
     # (member-0 only, not ensemble-gated) stays under val/<var>/.
     n = 10.0
     sums = {

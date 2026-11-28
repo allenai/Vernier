@@ -7,8 +7,7 @@ def apply_rope_anchor(cfg: DictConfig) -> None:
     """``forecast_corrector.rope_anchor``: ``centre`` (default — the historical temporal alignment) |
     ``ref`` = anchor every stream's temporal RoPE on ``forecast_corrector.ref_frame`` (the frame a
     single-frame product describes), i.e. ``model.rope_temporal_anchor = ref_frame``. Only meaningful
-    on a multi-hour window (T=1 anchors coincide); an explicit ``model.rope_temporal_anchor`` wins.
-    See wiki/pos_embed.md §5."""
+    on a multi-hour window (T=1 anchors coincide); an explicit ``model.rope_temporal_anchor`` wins."""
     mode = str(OmegaConf.select(cfg, "forecast_corrector.rope_anchor", default="centre")).strip().lower()
     if mode == "centre" or OmegaConf.select(cfg, "model.inputs") is None:
         return

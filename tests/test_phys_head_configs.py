@@ -1,5 +1,5 @@
 """The physics-mean recipe's train-side glue: Hydra composition, startup validation, and
-end-to-end behavior through a REAL backbone (wiki/physics/head/wind_head.md).
+end-to-end behavior through a REAL backbone.
 
 The physics contract is pinned by tests/physics/test_wind_head.py; the solver-mode
 registry by tests/test_solver_modes.py. Here we check that the phys_mean master composes
@@ -8,7 +8,7 @@ head-experiment knobs — fails EARLY with a specific message, and that
 ``predict_phys_head`` delivers the detached mean plus a trainable residual on both
 backbones.
 
-Everything runs on CPU with tiny synthetic tensors — no weka, no GPU.
+Everything runs on CPU with tiny synthetic tensors — no data store, no GPU.
 """
 
 from __future__ import annotations
@@ -328,7 +328,7 @@ def test_phys_figure_collapses_unused_cells():
 
 
 # ---------------------------------------------------------------------------
-# objective=fm: flow matching around the mean (2026-08-31)
+# objective=fm: flow matching around the mean
 # ---------------------------------------------------------------------------
 
 

@@ -196,7 +196,7 @@ def _regression_case(n_tiles: int = 3, n: int = 400, p: int = 4):
 
 
 def test_r2_singular_system_gives_nan_for_that_tile_only(monkeypatch):
-    """cuSOLVER raised 'input matrix is singular' (batch element 72 of the AlphaEarth eval, 2026-11-04). The solve must
+    """cuSOLVER raised 'input matrix is singular' (batch element 72 of the AlphaEarth eval). The solve must
     never raise: the failed tile gets NaN (dropped from the pool), the others keep their R^2."""
     y, X = _regression_case()
     ref = spec_diag._r2(y, X)
