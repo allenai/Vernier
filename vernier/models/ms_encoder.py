@@ -630,6 +630,7 @@ class MSEncoderBlock(nn.Module):
 # MSEncoder
 # ---------------------------------------------------------------------------
 
+
 class MSEncoder(nn.Module):
     """Multi-stream DiT: MMDiT-style joint attention over all streams with per-stream
     AdaLN-zero blocks, physical 2-D + temporal-index 1-D RoPE, a final-norm + output head

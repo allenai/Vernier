@@ -11,7 +11,9 @@ from vernier.data.transforms import ResidualTransform
 def test_supported_values_pass():
     _check_fixed_options({name: values[0] for name, values in _FIXED_OPTIONS.items()})
     _check_fixed_options({"zero_streams": []})
-    _check_fixed_options({"residual_kernel_bw": 0.01, "station_dropout_min_keep": 3})  # parameters of options that are off
+    _check_fixed_options(
+        {"residual_kernel_bw": 0.01, "station_dropout_min_keep": 3}
+    )  # parameters of options that are off
 
 
 @pytest.mark.parametrize(

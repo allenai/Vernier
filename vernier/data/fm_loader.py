@@ -1104,10 +1104,14 @@ def build_sample_stream(
     """
     _check_fixed_options(fixed_options)
     if target_mode != "residual":
-        raise ValueError(f"target_mode={target_mode!r} is not supported: the loader only implements target_mode='residual'")
+        raise ValueError(
+            f"target_mode={target_mode!r} is not supported: the loader only implements target_mode='residual'"
+        )
     hw = half_width_m if half_width_m is not None else cfg_data.get("half_width_m")
     if hw is None:
-        raise ValueError("build_sample_stream: half_width_m is unset — set the top-level `half_width_m` of the run config")
+        raise ValueError(
+            "build_sample_stream: half_width_m is unset — set the top-level `half_width_m` of the run config"
+        )
     OmegaConf.set_struct(cfg_data, False)
     cfg_data.half_width_m = float(hw)
     hrrr_wind_frame = _resolve_hrrr_wind_frame(cfg_data, hrrr_wind_frame)

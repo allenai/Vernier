@@ -7,7 +7,7 @@ import torch
 from omegaconf import OmegaConf
 
 from vernier.metrics import masked_fair_crps, masked_fair_energy_score, masked_fair_energy_score_sums
-from vernier.train import _fgn_station_loss, load_cfg
+from vernier.train import _fgn_station_loss
 
 
 def _reference(x, y, mask, weights, normalization):

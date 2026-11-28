@@ -45,4 +45,3 @@ def test_refuses_model_stream_child_and_target_child():
         _apply_dataset_children_off(_cfg(["hrrr"]))
     with pytest.raises(ValueError, match="target child"):
         _apply_dataset_children_off(_cfg(["stations"]))
-

@@ -6,12 +6,11 @@ they are not."""
 
 from __future__ import annotations
 
-import pytest
 import torch
 from hydra.utils import instantiate
 
-from tests.test_phys_head_configs import HRRR_PX, PX, _fake_inputs_4vars, _fake_prior_spec_4vars
-from vernier.phys_head import build_phys_head_spec, predict_phys_head
+from tests.test_phys_head_configs import HRRR_PX, PX, _fake_prior_spec_4vars
+from vernier.phys_head import build_phys_head_spec
 from vernier.physics import ThermoPriorConfig
 from vernier.train import load_cfg
 
@@ -54,4 +53,3 @@ def _perturb(model):
     with torch.no_grad():
         for p in model.parameters():
             p.add_(0.05 * torch.randn(p.shape, generator=g))
-

@@ -6,32 +6,21 @@ the grid, UNet width and solver iteration limit are reduced for CPU execution.
 
 from __future__ import annotations
 
-import math
 
 import pytest
 import torch
 import torch.nn.functional as F
 from hydra.utils import instantiate
 from omegaconf import OmegaConf
-from torchcfm.conditional_flow_matching import ConditionalFlowMatcher
 
 from vernier.data.dummy import noise_stream_names
-from vernier.data.transforms import _mean_std, normalize_like
-from vernier.derived_losses import build_derived_loss_spec, derived_prediction_loss
-from vernier.metrics import masked_loss_sums
-from vernier.phys_head import build_phys_head_spec, phys_head_fm_losses, phys_mean_cond, predict_phys_head
-from vernier.sample import forward_noised
+from vernier.data.transforms import normalize_like
+from vernier.phys_head import build_phys_head_spec, phys_mean_cond
 from vernier.train import (
     _derived_background,
-    _global_count_mean,
     _global_loss_value,
-    _indexed_noise,
-    _indexed_time,
     _stream_variables,
     build_prior_spec,
-    eval_flow_loss,
-    eval_sample_metrics,
-    joint_flow,
     load_cfg,
 )
 
@@ -206,4 +195,3 @@ def _fm_state(spec, batch, cond, t, noise=0.0, seed=5):
     xt = (1 - t).view(-1, 1, 1, 1, 1) * x0  # x1 = 0
     v_hat = -x0 + noise * torch.randn(pm["mean_z"].shape, generator=g)
     return pm, v_hat, x0, xt
-

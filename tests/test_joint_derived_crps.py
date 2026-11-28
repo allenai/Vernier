@@ -8,10 +8,10 @@ from omegaconf import OmegaConf
 
 from tests.test_derived_losses import config, example
 from vernier.data.derived import DERIVED_VARS, DerivedVar
-from vernier.derived_losses import build_derived_loss_spec, derived_prediction_loss, joint_derived_inputs
+from vernier.derived_losses import build_derived_loss_spec, joint_derived_inputs
 from vernier.metrics import masked_fair_crps
 from vernier.temperature_targets import primary_scales
-from vernier.train import _fgn_station_loss, load_cfg
+from vernier.train import _fgn_station_loss
 
 
 def _reference(x, y, mask, weights):

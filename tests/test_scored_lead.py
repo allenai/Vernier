@@ -49,8 +49,5 @@ def _lead_keys(batch_extra: dict) -> set[str]:
     ds = make_dummy_station_dataset(model, n_samples=2, n_stations=40, seed=0)
     batch = torch.utils.data.default_collate([ds[i] for i in range(2)])
     batch.update(batch_extra)
-    acc = train.eval_sample_metrics(
-        model, iter([batch]), torch.device("cpu"), nfe=2, max_batches=1, lead_time=True
-    )
+    acc = train.eval_sample_metrics(model, iter([batch]), torch.device("cpu"), nfe=2, max_batches=1, lead_time=True)
     return {k.rsplit("/", 1)[-1] for k in acc["sums"] if k.startswith("val_lead_time/")}
-

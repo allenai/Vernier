@@ -49,6 +49,7 @@ from vernier.sample import forward_noised, regression_inputs
 
 VARIANTS = ("physics_mean",)
 
+
 def hrrr_cond_tag(cfg) -> str:
     """``'fc'`` when the composed hrrr conditioner reads the (init, lead) FORECAST store,
     ``'an'`` when it is a plain time-indexed reader on the ANALYSIS store. The single
@@ -299,9 +300,7 @@ def apply_phys_head(cfg: DictConfig, overrides: list[str] | None = None) -> None
             )
     _g_reg = ph.get("fm_ref_gain", 1.0)
     if not fm and float(1.0 if _g_reg is None else _g_reg) != 1.0:
-        raise ValueError(
-            "phys_head.fm_ref_gain is the FM velocity-form reference gain (objective=fm only)"
-        )
+        raise ValueError("phys_head.fm_ref_gain is the FM velocity-form reference gain (objective=fm only)")
     if fm:
         _pcfg = cfg.get("phys") or {}
         if float(_pcfg.get("t_max", 1.0)) <= 0 or float(_pcfg.get("t_power", 0.0)) < 0:

@@ -154,7 +154,11 @@ def test_embedding_label_from_config():
         {
             "dataset": {
                 "datasets": {
-                    "aef": {"_target_": "vernier.data.dataset.AEFZarrDataset", "name": "aef_int8", "path": "/x/aef.zarr"}
+                    "aef": {
+                        "_target_": "vernier.data.dataset.AEFZarrDataset",
+                        "name": "aef_int8",
+                        "path": "/x/aef.zarr",
+                    }
                 }
             }
         }
@@ -163,7 +167,9 @@ def test_embedding_label_from_config():
     assert embedding_label(aef) == "AEF"
     assert (
         embedding_label(
-            OmegaConf.create({"dataset": {"datasets": {"hrrr": {"_target_": "vernier.data.dataset.ForecastZarrDataset"}}}})
+            OmegaConf.create(
+                {"dataset": {"datasets": {"hrrr": {"_target_": "vernier.data.dataset.ForecastZarrDataset"}}}}
+            )
         )
         == "AEF"
     )

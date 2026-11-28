@@ -101,4 +101,3 @@ def test_terrain_frame_check():
     # children without directional terrain vars are not checked
     assert check_terrain_frame({"hrrr": _Child(["u10", "v10"], None)}, "earth", "earth")["checked"] == []
     assert set(TERRAIN_FRAME_VARS) >= {"normal_e", "normal_n", "normal_e_earth", "normal_n_earth"}
-

@@ -108,9 +108,7 @@ def test_defaults_only_for_deterministic_rescores_and_explicit_disable():
 
 def test_real_metric_funnel_uses_absolute_wind_and_preserves_old_metrics(monkeypatch):
     model, batch, _ = _forecast_fixture(monkeypatch, 1, kind="det")
-    kwargs: dict[str, Any] = dict(
-        nfe=1, var_names=["u10", "v10"], regression=True, target_mode="residual"
-    )
+    kwargs: dict[str, Any] = dict(nfe=1, var_names=["u10", "v10"], regression=True, target_mode="residual")
     spec = validate_twae({"wind_speed": {"ge": [1.6, 8], "bins": [1.6, 8]}})
     baseline = train.eval_sample_metrics(model, [batch], "cpu", **kwargs)
     actual = train.eval_sample_metrics(model, [batch], "cpu", twae_thresholds=spec, **kwargs)

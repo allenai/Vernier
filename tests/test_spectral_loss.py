@@ -10,7 +10,6 @@ import pytest
 import torch
 
 from vernier.phys_head import phys_head_losses, wind_band_power, wind_spectral_excess
-from vernier.train import load_cfg
 
 RES, N = 100.0, 144
 BANDS = [(500.0, 1000.0), (250.0, 500.0), (200.0, 250.0)]
@@ -295,4 +294,3 @@ def test_fit_bands_keep_the_wide_ceilings_reference(narrow):
         assert nar[k] == pytest.approx(wide[k], rel=1e-6, abs=1e-6)
     assert own["spec/wind_excess_raw_200_400m"] > nar["spec/wind_excess_raw_200_400m"] + 2.0  # the anchor is what binds
     assert "spec/wind_excess_raw_1600_3200m" not in nar  # the fit bands are not capped
-

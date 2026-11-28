@@ -5,10 +5,6 @@ import pytest
 import torch
 
 import vernier.train as train
-import vernier.validate as validate
-from tests.test_fgn_energy_score import _reference
-from vernier.data.transforms import _mean_std, residual_to_absolute
-from vernier.ddp import EMA
 from vernier.metrics import merge_rank_histogram_counts, rank_histogram_counts, rank_histogram_mcb
 
 
@@ -82,4 +78,3 @@ def _forecast_fixture(monkeypatch, k, kind="fgn"):
     monkeypatch.setattr(train, "euler_sample", predict)
     batch = {"target": y, "mask": mask, "bg": bg, "members": x}
     return model, batch, calls
-

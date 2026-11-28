@@ -25,6 +25,7 @@ import numpy as np
 
 from vernier.data.release import codec
 
+
 class _TemplateUnpickler(pickle.Unpickler):
     """The templates were pickled by the code that built the release, whose package was named ``wwm``."""
 

@@ -91,7 +91,13 @@ def test_band_struct_corr_namespaces_finalize_per_variant():
 def test_band_strata_full_skill_matches_the_ladder_and_combine_drops_fuels():
     """val_band_strata/<fam>/full/<var>/skill_fc/<label> == the strata ladder's own skill_fc (same
     cells, same baseline); upto/b5 == full; counts come from the base pool; bias / mse fuels go."""
-    from vernier.train import _DH_LABELS, _band_strata_vars, _combine_val_metrics, accum_scalar_strata, band_variant_fields
+    from vernier.train import (
+        _DH_LABELS,
+        _band_strata_vars,
+        _combine_val_metrics,
+        accum_scalar_strata,
+        band_variant_fields,
+    )
 
     g = torch.Generator().manual_seed(3)
     h = w = 160

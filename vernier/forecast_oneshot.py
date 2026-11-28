@@ -79,6 +79,7 @@ def model_config_diffs(source: Any, current: Any, path: str = "") -> list[tuple[
 # Weights are unaffected by all three (the T-axis conv kernels are 1; the embedder is fresh).
 _TRANSFER_TOLERATED_KEYS = ("frame_embedder", "rope_temporal_anchor", "rope_static_temporal")
 
+
 def _tolerated_transfer_diff(diff: tuple) -> bool:
     key, src, cur = diff
     if key.split(".")[0] in _TRANSFER_TOLERATED_KEYS:

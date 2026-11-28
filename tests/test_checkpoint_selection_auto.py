@@ -3,7 +3,6 @@ CRPS, det = MAE), and `baselines: auto` scores each relative to the HRRR MAE at 
 
 from __future__ import annotations
 
-import math
 
 import pytest
 from omegaconf import OmegaConf

@@ -243,7 +243,9 @@ class MaterializedSampleDataset(torch.utils.data.Dataset):
         finally:
             self._records.outputs = None
         if out is None:
-            raise RuntimeError(f"sample {i}: the record was rejected by the loader (it was kept when the release was built)")
+            raise RuntimeError(
+                f"sample {i}: the record was rejected by the loader (it was kept when the release was built)"
+            )
         return out
 
     def __getitem__(self, i: int) -> dict | None:

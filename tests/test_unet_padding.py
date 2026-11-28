@@ -11,10 +11,8 @@ from __future__ import annotations
 import pytest
 import torch
 import torch.nn as nn
-from omegaconf import OmegaConf
 
 from vernier.models.unet import SongUNet
-from vernier.train import load_cfg
 
 
 def _unet(mode: str, seed: int = 0) -> SongUNet:
@@ -79,4 +77,3 @@ def test_mode_changes_no_parameter():
 def test_encoder_only_body_follows_the_mode():
     net = SongUNet(model_channels=16, num_heads=2, decoder=False, padding_mode="reflect")
     assert all(m.padding_mode == "reflect" for m in net.modules() if isinstance(m, nn.Conv2d) and m.padding != (0, 0))
-

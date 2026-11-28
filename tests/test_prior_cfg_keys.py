@@ -11,11 +11,9 @@ from __future__ import annotations
 import pathlib
 
 import pytest
-import torch
 import yaml
-from omegaconf import DictConfig, OmegaConf
 
-from vernier.train import build_prior_spec, check_prior_cfg_keys, load_cfg, prior_cfg_allowed_keys
+from vernier.train import check_prior_cfg_keys, load_cfg, prior_cfg_allowed_keys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CAT = ROOT / "configs" / "prior_catalog"

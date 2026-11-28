@@ -8,8 +8,7 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
-from vernier.metrics import masked_fair_crps
-from vernier.train import _fgn_station_loss, load_cfg
+from vernier.train import _fgn_station_loss
 from vernier.wind_crps import (
     WindCRPSSpec,
     build_wind_crps_spec,

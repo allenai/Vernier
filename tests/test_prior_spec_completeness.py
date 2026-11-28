@@ -45,4 +45,3 @@ def test_every_field_is_consumed():
         if f.name not in _EXEMPT and not re.search(rf"(cfg|self)\.{f.name}\b", src)
     ]
     assert not unread, f"WindPriorConfig fields never consumed in prior.py: {unread}"
-
