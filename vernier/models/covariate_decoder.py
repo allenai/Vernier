@@ -2,7 +2,7 @@
 100 m fields and the prior — no learned fine-scale convolution.
 
 Same call contract as :class:`vernier.models.conv_decoder.ConvTokenDecoder` (``forward(tokens, skip)``,
-``patch``, ``film_stats``), plus ``output_heads()`` for the trained output layers.
+``patch``), plus ``output_heads()`` for the trained output layers.
 """
 
 from __future__ import annotations
@@ -95,7 +95,6 @@ class CovariateDecoder(nn.Module):
             self.register_buffer(f"phi_idx{i}", torch.as_tensor(idx, dtype=torch.long), persistent=False)
         self.band_norm = nn.BatchNorm2d(out_ch, affine=False)
         self.psi = basis(out_ch, self.psi_k)
-        self.film_stats: dict[str, torch.Tensor] = {}  # eval diagnostics, logged as val/decoder/film/*
 
     def output_heads(self) -> list[nn.Conv2d]:
         """The zero-initialised output layers (the ``out`` of a ConvTokenDecoder)."""
@@ -150,10 +149,4 @@ class CovariateDecoder(nn.Module):
         out = comp["c"] + comp["aphi"] if "aphi" in self.terms else comp["c"]
         if "bpsi" in self.terms:
             out = out + comp["bpsi"]
-        if not self.training:
-            with torch.no_grad():
-                st = {"c_rms": comp["c"], "aphi_rms": comp["aphi"]}
-                st.update({f"aphi_{n}_rms": comp[f"aphi_{n}"] for n in self.phi_group_names})
-                st["bpsi_rms"] = comp["bpsi"]
-                self.film_stats = {kk: vv.float().pow(2).mean().sqrt().detach() for kk, vv in st.items()}
         return out.reshape(b, t, -1, *size).permute(0, 2, 1, 3, 4)

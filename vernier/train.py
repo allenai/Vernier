@@ -2950,8 +2950,6 @@ def eval_sample_metrics(
         if score_prior is not None:
             # Score the PHYSICS PRIOR (interp + prior, no model) as if it were the prediction,
             # so it gets every metric family the model gets (pointwise, struct, strata, dir).
-            # 'lowpass' drops the prior's two finest à-trous octaves (200-800 m, the
-            # val_lowpass band) first: full vs lowpass = what the prior's fine band is worth.
             if _rp is None:
                 raise ValueError("val.score_prior needs a physics prior in the config")
             if exact_bg and not prior_exact_bg and not offline_prior:
@@ -2981,14 +2979,6 @@ def eval_sample_metrics(
                     if float(_tot[_ci]) > 0:
                         _add(f"val_ens/{recon_vars[_ci]}/spread_local_frac", float(_loc[_ci]), float(_tot[_ci]))
         gens = member_gens[0]  # member 0 == the old single-sample draw (pointwise/image metrics unchanged)
-        # FiLM decoder diagnostic: the ConvTokenDecoder's film branch records, on its last
-        # forward, the RMS of the multiplicative term tanh(gamma) * x and of the additive term
-        # beta (a pattern from the static skip alone). Averaged over val batches as
-        # val/decoder/film/{x_rms,gamma_x_rms,beta_rms,beta_frac}; beta_frac is beta's share.
-        _cds = getattr(raw_model, "conv_decoders", None)
-        if _cds is not None and len(_cds) > 0 and getattr(_cds[0], "film_stats", None):
-            for _fk, _fv in _cds[0].film_stats.items():
-                _add(f"val/decoder/film/{_fk}", float(_fv), 1.0)
         gen = gens[primary]
         hrrr = cond_streams.get(bg_stream)  # residual background (stations: "hrrr"; forecast: "forecast")
         if multi_temp and hrrr is not None:
@@ -3049,15 +3039,6 @@ def eval_sample_metrics(
         # Pooled pointwise: prediction (+ per-var bias) and the just-use-background baseline.
         _accum_pointwise("val/", pred_e, obs_e, mask, with_bias=True)
         _accum_lead("", pred_e, obs_e, mask)
-        # Low-pass rescoring: score the delivered field without its two finest à-trous octaves
-        # (200-800 m on the 100 m grid, the fineband_bg / bullseye_ratio band) at the same
-        # station cells. _combine derives val_lowpass/<var>/skill/<fc|an> and
-        # val/<var>/fineband_gain = skill(full) - skill(low-passed): > 0 means the fine band
-        # carries information the stations confirm. Skipped on tiny (dummy) grids.
-        if min(int(pred_e.shape[-2]), int(pred_e.shape[-1])) >= 16:
-            _b, _c, _t, _h, _w = pred_e.shape
-            _lp = atrous_bands(pred_e.float().reshape(_b * _c * _t, 1, _h, _w), 2)[-1].reshape(_b, _c, _t, _h, _w)
-            _accum_pointwise("val_lowpass/", _lp, obs_e, mask, with_bias=False)
         base_e = None
         if bg_raw_p is not None:
             base_e = _phys_to_eval(bg_raw_p)
@@ -5414,15 +5395,6 @@ def _combine_val_metrics(
         ref = base.replace("val_ens_mean", "val/hrrr", 1)
         _skill(key, f"{ref}/mse", f"{base}/skill/{cond_tag}")
         out.pop(key)
-    # Low-passed twin (val_lowpass/* fuels from eval_sample_metrics): skill of the delivered
-    # field with its 200-800 m band removed, and fineband_gain = full - low-passed. Positive
-    # = the fine band is information the stations confirm; <= 0 = texture they cannot see.
-    _skill("val_lowpass/mse", "val/hrrr/mse", f"val_lowpass/skill/{cond_tag}")
-    for vn in var_names:
-        _skill(f"val_lowpass/{vn}/mse", f"val/hrrr/{vn}/mse", f"val_lowpass/{vn}/skill/{cond_tag}")
-        _full, _lp = out.get(f"val/{vn}/skill/{cond_tag}"), out.get(f"val_lowpass/{vn}/skill/{cond_tag}")
-        if _full is not None and _lp is not None:
-            out[f"val/{vn}/fineband_gain"] = _full - _lp
     # Leave-one-band-out station gains. Numerator and denominator share the same
     # valid cells and are pooled globally before division, including derived speed.
     from vernier.metric_semantics import BAND_GAIN_VERSION

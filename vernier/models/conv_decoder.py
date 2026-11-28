@@ -63,8 +63,6 @@ class ConvTokenDecoder(nn.Module):
         # their sub-patch layout away. skip_ch == 0 -> token-only decoder.
         self.skip_ch = int(skip_ch)
         assert skip_mode in ("concat", "film"), f"skip_mode must be 'concat' or 'film', got {skip_mode!r}"
-        # last eval-forward RMS of the FiLM terms (0-d tensors; film mode only)
-        self.film_stats: dict[str, torch.Tensor] = {}
         self.skip_mode = str(skip_mode)
         if self.skip_ch > 0:
             self.skip_proj = nn.Sequential(nn.Conv2d(self.skip_ch, hidden, 1), nn.GELU())
@@ -114,20 +112,6 @@ class ConvTokenDecoder(nn.Module):
             else:
                 g = torch.tanh(self.film_gamma(s))
                 beta = self.film_beta(s)
-                if not self.training:
-                    # Diagnostic for validation only (val/decoder/film/*): how much of the skip
-                    # acts by rescaling vs adding; skipped in train mode. Kept as 0-d tensors: a
-                    # python float() here is a graph break dynamo guards on, recompiling every
-                    # step under torch.compile. The trainer float()s them outside the compiled region.
-                    with torch.no_grad():
-                        gx_rms = (g * x).float().pow(2).mean().sqrt().detach()
-                        b_rms = beta.float().pow(2).mean().sqrt().detach()
-                        self.film_stats = {
-                            "x_rms": x.float().pow(2).mean().sqrt().detach(),
-                            "gamma_x_rms": gx_rms,
-                            "beta_rms": b_rms,
-                            "beta_frac": b_rms / (b_rms + gx_rms + 1e-12),
-                        }
                 x = (1.0 + g) * x + beta
         out = self.out(x)  # (b*t, out_ch, h*patch, w*patch)
         return out.reshape(b, t, -1, h * self.patch, w * self.patch).permute(0, 2, 1, 3, 4)

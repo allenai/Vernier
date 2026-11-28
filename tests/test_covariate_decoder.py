@@ -116,10 +116,6 @@ def test_components_sum_to_the_output_and_are_logged():
     assert set(comp) == {"c", "aphi", "aphi_terrain", "aphi_embedding", "phi", "a_rms", "psi", "bpsi"}
     assert comp["phi"].shape[1] == 2 * 4 and comp["psi"].shape[1] == 8
     assert torch.allclose(comp["c"] + comp["aphi"] + comp["bpsi"], out, atol=1e-5)
-    assert set(d.film_stats) == {"c_rms", "aphi_rms", "aphi_terrain_rms", "aphi_embedding_rms", "bpsi_rms"}
-    d.film_stats = {}
-    d.train()(tok, skip)
-    assert d.film_stats == {}  # eval-only diagnostics
 
 
 def test_every_coefficient_head_and_basis_receives_gradient():

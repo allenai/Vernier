@@ -648,7 +648,7 @@ def _as_test_key(k: str) -> str:
     (and ``val_sims/…`` -> ``test_sims/…``, ``val_lead_time/…`` -> ``test_lead_time/…``,
     ``val_ens/…`` -> ``test_ens/…``, ``val_ens_mean/…`` -> ``test_ens_mean/…``, ``val_ens_member/…`` -> ``test_ens_member/…``,
     ``val_ens_lead_time/…`` -> ``test_ens_lead_time/…``, ``val_hrrr/…`` -> ``test_hrrr/…``,
-    ``val_lowpass/…`` -> ``test_lowpass/…``, ``val_wind/…``/``val_thermo/…``/
+    ``val_wind/…``/``val_thermo/…``/
     ``val_terrain/…`` -> ``test_wind/…``/``test_thermo/…``/``test_terrain/…``,
     ``val_mean/…``/``val_fm/…`` -> ``test_mean/…``/``test_fm/…``)."""
     if k.startswith("diag/"):  # e.g. diag/an_missing_frac
@@ -669,7 +669,6 @@ def _as_test_key(k: str) -> str:
         .replace("val_terrain/", "test_terrain/", 1)
         .replace("val_landcover/", "test_landcover/", 1)
         .replace("val_trainprox/", "test_trainprox/", 1)
-        .replace("val_lowpass/", "test_lowpass/", 1)
         .replace("val_hrrr/", "test_hrrr/", 1)
         .replace("val_sims/", "test_sims/", 1)
         .replace("val_mean/", "test_mean/", 1)

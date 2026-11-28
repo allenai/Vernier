@@ -826,13 +826,12 @@ def test_as_test_key_maps_val_ens_namespaces():
 
 def test_test_keys_rename_every_eval_namespace():
     """The test pass must rename every namespace the evaluator emits (an unmapped
-    val_hrrr/ or val_lowpass/ key would land under val/ instead of test/)."""
+    val_hrrr/ key would land under val/ instead of test/)."""
     from vernier.validate import _as_test_key
 
     main = [
         "val/t2m/phys/mae",
         "val_hrrr/t2m/phys/mae",
-        "val_lowpass/t2m/skill/fc",
         "val_mean/u10/phys/mae",
         "val_fm/u10/phys/mae",
         "val_sims/u10/crps",

@@ -788,36 +788,6 @@ class TestConvDecodeSkipFilm:
             _make_2stream(conv_decoder={"skip_inputs": ["cond"], "skip_mode": "gate"})
 
 
-class TestFilmStats:
-    """film mode records the RMS of its two terms on every EVAL forward (validation reads them);
-    train-mode forwards and concat mode record nothing."""
-
-    def test_film_records_terms_and_beta_frac(self):
-        torch.manual_seed(0)
-        dec = ConvTokenDecoder(dim=D, out_ch=2, patch=2, hidden=8, skip_ch=3, skip_mode="film").to(DEVICE).eval()
-        tok = torch.randn(B, D, 4, 4, 4, device=DEVICE)
-        skip = torch.randn(B, 3, 1, 8, 8, device=DEVICE)
-        dec(tok, skip)
-        st = dec.film_stats
-        assert set(st) == {"x_rms", "gamma_x_rms", "beta_rms", "beta_frac"}
-        assert st["gamma_x_rms"] == 0.0 and st["beta_rms"] == 0.0 and st["beta_frac"] == 0.0  # zero-init heads
-        with torch.no_grad():
-            torch.nn.init.normal_(dec.film_beta.weight, std=1.0)
-        dec(tok, skip)
-        assert dec.film_stats["beta_rms"] > 0 and dec.film_stats["beta_frac"] > 0.99  # beta-only -> share ~1
-
-    def test_train_mode_skips_stats(self):
-        dec = ConvTokenDecoder(dim=D, out_ch=2, patch=2, hidden=8, skip_ch=3, skip_mode="film").to(DEVICE)
-        assert dec.training
-        dec(torch.randn(B, D, 4, 4, 4, device=DEVICE), torch.randn(B, 3, 1, 8, 8, device=DEVICE))
-        assert dec.film_stats == {}
-
-    def test_concat_has_no_stats(self):
-        dec = ConvTokenDecoder(dim=D, out_ch=2, patch=2, hidden=8, skip_ch=3, skip_mode="concat").to(DEVICE).eval()
-        dec(torch.randn(B, D, 4, 4, 4, device=DEVICE), torch.randn(B, 3, 1, 8, 8, device=DEVICE))
-        assert dec.film_stats == {}
-
-
 def _make_covariate(conv_decoder=None, **kw):
     """xt (the prior, 2 ch) + two static inputs; covariate head with the options the run configs carry."""
     cd = {
