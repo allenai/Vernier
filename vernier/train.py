@@ -140,8 +140,8 @@ except ImportError:
     pass
 
 # ---------------------------------------------------------------------------
-# Graceful preemption — Beaker sends SIGTERM (then SIGKILL after a short grace
-# period) before reclaiming a preemptible node. We flip a flag and let the loop
+# Graceful preemption — job schedulers send SIGTERM (then SIGKILL after a short
+# grace period) before reclaiming a preemptible node. We flip a flag and let the loop
 # checkpoint + exit cleanly at the next step boundary. This is a BEST-EFFORT
 # bonus on top of the frequent ephemeral checkpoints (which are the real safety
 # net, since a multi-GB save may not finish inside the grace window).
@@ -1517,22 +1517,25 @@ def build_landcover_strat(cfg: DictConfig, min_count: float, radius_px: int = 5)
     }
 
 
-NLCD_CLASS_ZARR = "/weka/dfive-default/weather/processed/gridded/nlcd_class_100m_v1016.zarr"
-
-
 def ensure_landcover_child(cfg: DictConfig) -> tuple[str, ...]:
     """When ``val.landcover_strat.enabled``, make sure the eval-only ``nlcd`` dataset child exists
-    (added in place with the default store when the recipe lacks it — old run configs never carry
-    it) and return ``("nlcd",)`` for the eval loader's ``extra_keys``; otherwise ``()``. The child
-    is never a model input."""
+    (added in place from ``val.landcover_strat.path`` when the recipe lacks it) and return
+    ``("nlcd",)`` for the eval loader's ``extra_keys``; otherwise ``()``. The child is never a
+    model input. The data release ships no land-cover raster, so the path has no default."""
     lc_cfg = OmegaConf.select(cfg, "val.landcover_strat")
     if lc_cfg is None or not bool(lc_cfg.get("enabled", False)):
         return ()
     if OmegaConf.select(cfg, "dataset.datasets.nlcd") is None:
+        if not lc_cfg.get("path"):
+            raise ValueError(
+                "val.landcover_strat.enabled=true needs val.landcover_strat.path: a zarr store of "
+                "land-cover classes on the 100 m grid (variable 'lc_class', raw NLCD codes). "
+                "The data release does not include one."
+            )
         with open_dict(cfg):
             cfg.dataset.datasets.nlcd = {
                 "_target_": "vernier.data.dataset.ZarrDataset",
-                "path": str(lc_cfg.get("path", NLCD_CLASS_ZARR)),
+                "path": str(lc_cfg.path),
                 "crs": "+proj=lcc +lat_0=38.5 +lon_0=-97.5 +lat_1=38.5 +lat_2=38.5 +x_0=0 +y_0=0 +R=6371229 +units=m +no_defs",
                 "chunks": None,
                 "x_dim": "x",
@@ -5871,8 +5874,8 @@ def _log_shm_budget(
         if node > 0.9 * total:
             msg += (
                 "  ⚠ OVER BUDGET — collate will fail. Lower trainer.prefetch_factor / "
-                "num_workers / val.num_workers / val.prefetch_factor, or raise the "
-                "gantry --shared-memory (SHM=)."
+                "num_workers / val.num_workers / val.prefetch_factor, or give the "
+                "job more shared memory (e.g. docker run --shm-size)."
             )
     except OSError:
         pass
@@ -7521,8 +7524,8 @@ def run(cfg: DictConfig) -> None:
 
     # --- run dir (rank 0 resolves + broadcasts the path) ---
     # load_dir → resume into that exact directory (full state).
-    # WWM_RUN_TS env var (set by launch script, preserved across Beaker
-    # retries) → deterministic timestamped dir.
+    # VERNIER_RUN_TS env var (set once per run, so a restarted job reuses it)
+    # → deterministic timestamped dir.
     # Neither → fresh timestamp → brand-new directory.
     run_prefix = cfg.run_name or cfg.get("wandb_name") or ""
     if is_main(rank):
@@ -7738,11 +7741,9 @@ def run(cfg: DictConfig) -> None:
             extra_meta_keys=_extra_meta_keys,
         )
         sampler: Any = None
-        # In-loop validation now runs FLOW-LOSS only (the cheap, live-weights
-        # training-objective tracker). The expensive sampled metrics + sample-image
-        # viz + best.pt live in the standalone validator (vernier.validate), launched as
-        # its own Beaker job. The eval loader is still the SAME fixed, index-addressed
-        # val set so the two jobs report identical-geometry metrics.
+        # The eval loader is the SAME fixed, index-addressed val set that the standalone
+        # validator (vernier.validate) reads, so in-loop validation and a later rescore
+        # report metrics on identical samples.
         if val_enabled(cfg) and (is_main(rank) or distribute_val):
             _eval_cfg = cast(DictConfig, OmegaConf.create(OmegaConf.to_container(cfg, resolve=False)))
             eval_loader = build_eval_loader(
@@ -8817,10 +8818,9 @@ def run(cfg: DictConfig) -> None:
         if wandb_run is not None:
             wandb_run.finish()
     ddp_cleanup(distributed)
-    # HARD EXIT (2026-08-27). Observed on the completed campaign runs: 7 of 8 ranks
-    # exited cleanly after final.pt + wandb finish, ONE rank hung in interpreter-exit
-    # teardown — torchrun waits on the straggler, the container's PID 1 waits on
-    # torchrun, and Beaker held the finished job's 8 GPUs for 20+ hours. Everything
+    # HARD EXIT. One rank can hang in interpreter-exit teardown after final.pt and
+    # wandb finish — torchrun then waits on the straggler, the container's PID 1 waits
+    # on torchrun, and the finished job keeps holding its GPUs for hours. Everything
     # durable is already flushed by this point (checkpoints saved, stats file closed,
     # wandb finished, process group destroyed), so interpreter teardown has nothing
     # left to do that we trust it to finish — flush and exit unconditionally.

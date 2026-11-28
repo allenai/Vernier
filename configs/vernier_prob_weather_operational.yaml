@@ -430,6 +430,7 @@ val:
     min_count: 100
   landcover_strat:
     enabled: false
+    path: null  # zarr of 100 m land-cover classes (variable lc_class); required when enabled
     min_count: 100
     radius_px: 5
   coarsen_m: 0.0

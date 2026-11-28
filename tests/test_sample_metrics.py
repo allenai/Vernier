@@ -1,7 +1,7 @@
 """Fast validation-sampling tests: a tiny MSEncoder + DummyStationDataset, CPU-only.
 
 Checks sampling validity (shape / finiteness / determinism / nfe sensitivity), the
-masked + image metric bundle, and the EMA weight-swap context — all without /weka
+masked + image metric bundle, and the EMA weight-swap context — all without a data store
 and well under a second each, so they run in the default (non-slow) selection.
 """
 

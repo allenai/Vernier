@@ -1,4 +1,4 @@
-source_file: /weka/dfive/weather/HRRR_analysis/hrrr.20150321/conus/hrrr.t00z.wrfsfcf00.grib2
+source_file: hrrr.t00z.wrfsfcf00.grib2  # HRRR CONUS surface analysis, 2015-03-21
 grid_type: lambert
 shape:
   nx: 1799

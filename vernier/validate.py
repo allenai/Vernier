@@ -757,9 +757,6 @@ def _close_mpl_figs(figs) -> None:
             plt.close(fig)
 
 
-_WN_ZARR_DEFAULT = "/weka/dfive-default/weather/processed/gridded/windninja_conus.zarr"
-
-
 def _lead_history_rows(run_dir: Path, payload: dict, step: int) -> list[dict]:
     """Rows for :func:`lead_step_surfaces`: every prior pass from the append-only
     ``val_stats.jsonl`` (resume-proof — earlier validator jobs' passes included) plus the
