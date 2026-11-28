@@ -11,7 +11,7 @@ MSE against that target. One process per GPU under ``torchrun``.
 
     # Multi-GPU, single node:
     torchrun --standalone --nproc_per_node=8 -m vernier.train \
-        vernier_det run_name=my_det logger.mode=online
+        vernier_det run_name=my_det logger.mode=wandb
 
 The first positional argument is the experiment / master-config name
 (matches a YAML at ``configs/<name>.yaml``). Everything after is forwarded
@@ -568,16 +568,12 @@ def station_export_gather(field: torch.Tensor, pts: dict[str, torch.Tensor]) -> 
 
 _USAGE = (
     "vernier.train: missing experiment argument.\n"
-    "Usage: uv run python -m vernier.train <experiment> [overrides...]\n"
-    "  <experiment>  master config name under configs/ (e.g. `california`,\n"
-    "                `conus`, `california_dummy`, `train`).\n"
+    "Usage: python -m vernier.train <config> [overrides...]\n"
+    "  <config>  a config name under configs/ (e.g. `vernier_det`, `vernier_prob_weather`).\n"
     "Examples:\n"
-    "  uv run python -m vernier.train california\n"
-    "  uv run python -m vernier.train california trainer.batch_size=8 logger.mode=text\n"
-    "  uv run python -m vernier.train california model/size=B16   # capacity preset (configs/model/size/)\n"
-    "  uv run python -m vernier.train sims_terrain train=california val=oregon   # per-split regions\n"
-    "                (configs/subset/region/*; window dates from configs/subset/window/,\n"
-    "                 override e.g. 'split.val.toi=[[2024-01-01T00:00:00,2024-07-01T00:00:00]]')"
+    "  python -m vernier.train vernier_det\n"
+    "  python -m vernier.train vernier_det batch_size=64 logger.mode=wandb\n"
+    "  torchrun --standalone --nproc_per_node=8 -m vernier.train vernier_det run_name=my_det"
 )
 
 

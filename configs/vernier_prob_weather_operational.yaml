@@ -329,10 +329,10 @@ checkpoint_selection:
     - val_hrrr/t2m/phys/mae
     - val_hrrr/td/phys/mae
 logger:
-  mode: wandb
+  mode: text  # text | wandb | disabled
   log_every: 50
   project: vernier
-  entity: eai-ai2
+  entity: null
   tags: []
   wandb_mode: online
 val:
