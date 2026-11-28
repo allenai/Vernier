@@ -120,7 +120,7 @@ def test_frames_pair_one_to_one_or_concatenate_for_a_single_primary_frame():
         ({"global_adaln_inputs": ["hrrr"]}, "fgn.global_adaln_inputs"),
         ({"pyramid": {"enabled": True}}, "fgn.pyramid"),
         ({"deterministic": True}, "fgn.deterministic"),
-        ({"noise_enabled": False}, "fgn.noise_enabled"),
+        ({"noise_enabled": "off"}, "fgn.noise_enabled"),
         ({"input_dropout": {"hrrr": 0.2}}, "input_dropout"),
     ],
 )
