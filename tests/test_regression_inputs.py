@@ -1,6 +1,6 @@
 """objective=regression xt recipe (vernier/sample.py:regression_inputs).
 
-All-zero xt deadlocks EarthDiT (adaLN-Zero gates x zero-init head x sample-
+All-zero xt deadlocks MSEncoder (adaLN-Zero gates x zero-init head x sample-
 independent PE-only tokens -> no gradient can open the conditioning path); the
 primary stream must carry the upsampled `hrrr` background instead. These tests
 pin the helper's contract and the gradient-level characterization of the bug.
@@ -9,7 +9,7 @@ pin the helper's contract and the gradient-level characterization of the bug.
 import torch
 import torch.nn.functional as F
 
-from vernier.models.earthdit import EarthDiT, InputConfig
+from vernier.models.ms_encoder import MSEncoder, InputConfig
 from vernier.sample import regress_predict, regression_inputs
 
 B = 4
@@ -17,7 +17,7 @@ B = 4
 
 def _model(**kw):
     torch.manual_seed(0)
-    return EarthDiT(
+    return MSEncoder(
         inputs={
             "noise": InputConfig([2, 1, 8, 8], [1, 1, 1]),
             "hrrr": InputConfig([2, 1, 4, 4], [1, 2, 2]),

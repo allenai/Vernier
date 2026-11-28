@@ -14,41 +14,41 @@ model:
   rope_theta: 10000.0
   rope_temporal_anchor: centre
   rope_static_temporal: centre
-  _target_: vernier.models.fgn.FGNEarthDiT
+  _target_: vernier.models.fgn.FGNMSEncoder
   conditionals_attention: joint
   qk_norm: false
   qk_norm_type: null
   inputs:
     xt:
-      _target_: vernier.models.earthdit.InputConfig
+      _target_: vernier.models.ms_encoder.InputConfig
       size: ${sizes.xt_size}
       resolution:
       - 1
       - 1
       - 1
     terrain:
-      _target_: vernier.models.earthdit.InputConfig
+      _target_: vernier.models.ms_encoder.InputConfig
       size: ${sizes.terrain_size}
       resolution:
       - 1
       - 1
       - 1
     hrrr:
-      _target_: vernier.models.earthdit.InputConfig
+      _target_: vernier.models.ms_encoder.InputConfig
       size: ${sizes.hrrr_size}
       resolution:
       - 1
       - 30
       - 30
     hrrr_cond:
-      _target_: vernier.models.earthdit.InputConfig
+      _target_: vernier.models.ms_encoder.InputConfig
       size: ${sizes.hrrr_cond_size}
       resolution:
       - 1
       - 30
       - 30
     aef:
-      _target_: vernier.models.earthdit.InputConfig
+      _target_: vernier.models.ms_encoder.InputConfig
       size: ${sizes.aef_size}
       resolution:
       - 1
@@ -678,7 +678,7 @@ phys_head:
   spec_ref_fit_bands_m: null
 dataset_children_off:
 - hrrr_upper
-init_weights_allow_plain_earthdit: true
+init_weights_allow_plain_ms_encoder: true
 fgn:
   enabled: true
   deterministic: false

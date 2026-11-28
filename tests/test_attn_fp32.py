@@ -3,7 +3,7 @@ flex_attention re-cast the upcast q/k/v to the autocast dtype)."""
 
 import torch
 
-from vernier.models.earthdit import sdpa
+from vernier.models.ms_encoder import sdpa
 
 
 def _qkv(seed=0):

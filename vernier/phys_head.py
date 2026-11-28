@@ -476,7 +476,7 @@ def _apply_stream_toggles(cfg: DictConfig, ph) -> None:
 def _inject_bg_stream(cfg: DictConfig) -> None:
     """phys_head.bg_input: add the runtime ``bg`` input — ``bg_lift`` z-scored with the hrrr stream's
     stats, one channel per hrrr variable on the target grid (cloned from xt's geometry). UNet only:
-    the EarthDiT would also need a patchify node for it. Idempotent (validator cfg.yaml reload)."""
+    the MSEncoder would also need a patchify node for it. Idempotent (validator cfg.yaml reload)."""
     if not str(OmegaConf.select(cfg, "model._target_", default="")).endswith("SongUNetFM"):
         raise ValueError("phys_head.bg_input is wired for the UNet (model/size=unet) only")
     inputs = cfg.model.get("inputs")
@@ -527,8 +527,8 @@ def ensure_clean_hrrr_output(cfg: DictConfig, *, requested_by: str) -> None:
     """Append the ``clean: true`` output head on the hrrr stream and turn on the directed
     noise-isolation mask, unless already present. Used by ``joint_mean`` (there is ONE
     two-pass attention mechanism, not two)."""
-    if not str(OmegaConf.select(cfg, "model._target_", default="")).endswith("EarthDiT"):
-        raise ValueError(f"{requested_by} requires an EarthDiT body")
+    if not str(OmegaConf.select(cfg, "model._target_", default="")).endswith("MSEncoder"):
+        raise ValueError(f"{requested_by} requires an MSEncoder body")
     with open_dict(cfg):
         outputs = list(OmegaConf.to_container(cfg.model.outputs, resolve=False))  # type: ignore[arg-type]
         if not any(o.get("clean") for o in outputs):
@@ -839,9 +839,9 @@ def predict_phys_head(
 
     is_fgn = model_ensemble_enabled(model)
     if z is not None and not is_fgn:
-        raise ValueError("explicit z requires FGNEarthDiT")
+        raise ValueError("explicit z requires FGNMSEncoder")
     if num_members != 1 and not is_fgn:
-        raise ValueError("num_members>1 requires FGNEarthDiT")
+        raise ValueError("num_members>1 requires FGNMSEncoder")
 
     def _fwd(x: dict) -> list:
         model_kwargs = {"num_members": num_members, "z": z} if is_fgn else {}
@@ -1652,7 +1652,7 @@ def phys_head_fm_losses(
 
 def fine_head_params(raw_model) -> list[torch.nn.Parameter]:
     """Parameters of the TRAINED OUTPUT HEAD — the grad_head_norm telemetry target.
-    EarthDiT: the primary output's final norm + adaLN modulation + unpatchify head
+    MSEncoder: the primary output's final norm + adaLN modulation + unpatchify head
     (output 0 is the noise/fine stream by construction); SongUNetFM:
     ``unet.conv_out`` (fine) or ``cell_head`` (cells); bare UNet: ``conv_out``."""
     if hasattr(raw_model, "unpatchify_modules"):

@@ -1,7 +1,7 @@
 """Guards of a forecast-corrector FGN run (``fgn.forecast_oneshot``) and its warm start from a
-checkpoint (``init_weights``): the deterministic EarthDiT -> FGNEarthDiT transfer.
+checkpoint (``init_weights``): the deterministic MSEncoder -> FGNMSEncoder transfer.
 
-All streams share ordinary EarthDiT attention and all neural weights train. The physics-mean
+All streams share ordinary MSEncoder attention and all neural weights train. The physics-mean
 predictor supplies the one detached solve. The transfer checks live here, outside that
 prediction hot path.
 """
@@ -32,11 +32,11 @@ def validate_oneshot(cfg: DictConfig) -> None:
 
     if (
         not sel("fgn.enabled", False)
-        or sel("model._target_") != "vernier.models.fgn.FGNEarthDiT"
+        or sel("model._target_") != "vernier.models.fgn.FGNMSEncoder"
         or sel("objective") != "regression"
         or sel("phys_head.variant") != "physics_mean"
     ):
-        raise ValueError("fgn.forecast_oneshot requires FGNEarthDiT regression + physics_mean")
+        raise ValueError("fgn.forecast_oneshot requires FGNMSEncoder regression + physics_mean")
     children = cfg.dataset.datasets
     fc = children.hrrr
     if next(iter(children)) != "hrrr":
@@ -100,11 +100,11 @@ def _tolerated_transfer_diff(diff: tuple) -> bool:
 
 
 def load_oneshot_weights(model, ema, checkpoint: dict, cfg: DictConfig) -> None:
-    """Strict warm start of an FGNEarthDiT, including non-parameter semantics.
+    """Strict warm start of an FGNMSEncoder, including non-parameter semantics.
 
-    The source is a deterministic EarthDiT regression checkpoint
-    (``init_weights_allow_plain_earthdit``: the noise projections and per-block noise heads start
-    fresh, every other tensor transfers) or an FGNEarthDiT of the same configuration.
+    The source is a deterministic MSEncoder regression checkpoint
+    (``init_weights_allow_plain_ms_encoder``: the noise projections and per-block noise heads start
+    fresh, every other tensor transfers) or an FGNMSEncoder of the same configuration.
     Shape equality alone misses reordered aux channels, changed patch geometry,
     RoPE, or a changed residual scale (which changes the physical correction).
     Validate everything before modifying model/EMA. Only their weights transfer;
@@ -118,19 +118,19 @@ def load_oneshot_weights(model, ema, checkpoint: dict, cfg: DictConfig) -> None:
     if unsupported:
         raise ValueError(f"{unsupported} are not supported")
 
-    plain_source = str(source.model.get("_target_")) == "vernier.models.earthdit.EarthDiT"
-    allow_plain = bool(cfg.get("init_weights_allow_plain_earthdit", False))
+    plain_source = str(source.model.get("_target_")) == "vernier.models.ms_encoder.MSEncoder"
+    allow_plain = bool(cfg.get("init_weights_allow_plain_ms_encoder", False))
     if allow_plain != plain_source or (
         plain_source
         and not (
-            str(cfg.model.get("_target_")) == "vernier.models.fgn.FGNEarthDiT"
+            str(cfg.model.get("_target_")) == "vernier.models.fgn.FGNMSEncoder"
             and source.get("objective") == "regression"
             and source.model.get("fgn") is None
         )
     ):
         raise ValueError(
-            "init_weights_allow_plain_earthdit must be set for, and only for, a plain EarthDiT regression -> "
-            "FGNEarthDiT transfer"
+            "init_weights_allow_plain_ms_encoder must be set for, and only for, a plain MSEncoder regression -> "
+            "FGNMSEncoder transfer"
         )
     source_model = cast(dict, OmegaConf.to_container(source.model, resolve=True))
     current_model = cast(dict, OmegaConf.to_container(cfg.model, resolve=True))

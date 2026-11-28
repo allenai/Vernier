@@ -1,4 +1,4 @@
-"""Fast validation-sampling tests: a tiny EarthDiT + DummyStationDataset, CPU-only.
+"""Fast validation-sampling tests: a tiny MSEncoder + DummyStationDataset, CPU-only.
 
 Checks sampling validity (shape / finiteness / determinism / nfe sensitivity), the
 masked + image metric bundle, and the EMA weight-swap context — all without /weka

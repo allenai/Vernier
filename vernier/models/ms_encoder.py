@@ -1,4 +1,4 @@
-"""EarthDiT: a multi-stream DiT with joint attention over all streams, in one file.
+"""Multi-stream Encoder (``MSEncoder``): a multi-stream DiT with joint attention over all streams, in one file.
 
 Small helpers first (``modulate``, ``RMSNorm``, ``sdpa``, the feed-forward), then the joint
 attention, the transformer block and the full model.
@@ -86,12 +86,12 @@ def modulate(x: Tensor, shift: Tensor, scale: Tensor) -> Tensor:
 
 
 @dataclass
-class EarthDiTState:
-    """Tokenized forward state exposed for thin EarthDiT variants.
+class MSEncoderState:
+    """Tokenized forward state exposed for thin MSEncoder variants.
 
     Variants may adjust spatially aligned token representations between
-    :meth:`EarthDiT.encode_tokens` and :meth:`EarthDiT.run_backbone` without
-    duplicating EarthDiT's graph, positional encoding, or output heads.
+    :meth:`MSEncoder.encode_tokens` and :meth:`MSEncoder.run_backbone` without
+    duplicating MSEncoder's graph, positional encoding, or output heads.
     """
 
     node_outputs: dict[str, Tensor]
@@ -540,7 +540,7 @@ def add_frame_embeddings_multiframe(
     construction, and interpolating T frames down to one would inject an averaged time signal
     into a static field — so it is left untouched. Every stream that does carry the window must
     share the embedder's dim (the coarse hrrr + aux do); a mismatch raises. This rule is shared by
-    EarthDiT and FGNEarthDiT."""
+    MSEncoder and FGNMSEncoder."""
     out, bad = [], []
     for i, (tok, info) in enumerate(zip(tokens, stream_infos)):
         if info.grid_shape[0] < 2:
@@ -577,7 +577,7 @@ def add_frame_embeddings(tokens: list[Tensor], stream_infos, frame_embed: Tensor
 # ---------------------------------------------------------------------------
 
 
-class EarthDiTBlock(nn.Module):
+class MSEncoderBlock(nn.Module):
     def __init__(
         self,
         dim_modalities: tuple[int, ...],
@@ -599,8 +599,8 @@ class EarthDiTBlock(nn.Module):
         self.attn = JointAttention(dim_modalities, heads, attn_fp32, qkv_bias, attn_drop)
 
         self.ffns = ModuleList([MLP(d, mlp_ratio) for d in dim_modalities])
-        # Thin EarthDiT variants may attach a pointwise module here. Keeping the
-        # hook null adds no parameters or state-dict keys to ordinary EarthDiT.
+        # Thin MSEncoder variants may attach a pointwise module here. Keeping the
+        # hook null adds no parameters or state-dict keys to ordinary MSEncoder.
         self.spatial_modulation: nn.Module | None = None
 
     def forward(
@@ -645,7 +645,7 @@ class EarthDiTBlock(nn.Module):
 
 
 # ---------------------------------------------------------------------------
-# EarthDiT
+# MSEncoder
 # ---------------------------------------------------------------------------
 
 # Model options with a single supported value (None: accepted, no effect); see check_fixed_options.
@@ -676,7 +676,7 @@ _FIXED_COVARIATE_OPTIONS: dict[str, tuple | None] = {
 }
 
 
-class EarthDiT(nn.Module):
+class MSEncoder(nn.Module):
     """Multi-stream DiT: MMDiT-style joint attention over all streams with per-stream
     AdaLN-zero blocks, physical 2-D + temporal-index 1-D RoPE, a final-norm + output head
     per entry of ``outputs``.
@@ -811,7 +811,7 @@ class EarthDiT(nn.Module):
         # -- transformer blocks --
         self.blocks = ModuleList(
             [
-                EarthDiTBlock(
+                MSEncoderBlock(
                     dit_dims,
                     self.adaln_embed_dim,
                     num_heads,
@@ -1102,7 +1102,7 @@ class EarthDiT(nn.Module):
         metadata: dict[str, Any] | None = None,
         token_masks: tuple[Tensor | None, ...] | None = None,
         **data_inputs: Tensor,
-    ) -> EarthDiTState:
+    ) -> MSEncoderState:
         """Patchify the inputs, add the frame embeddings and embed the conditioning."""
         all_data = {next(iter(self.input_configs)): xt, **data_inputs}
         for inp_name in self.input_configs:
@@ -1152,7 +1152,7 @@ class EarthDiT(nn.Module):
                 stream_tokens, self.stream_infos, self.frame_embedder(frame_meta), self.stream_names
             )
 
-        return EarthDiTState(
+        return MSEncoderState(
             node_outputs=node_outputs,
             stream_tokens=stream_tokens,
             cond=cond,
@@ -1161,7 +1161,7 @@ class EarthDiT(nn.Module):
             decoder_skips={name: all_data[name] for name in self.conv_skip_inputs} or None,
         )
 
-    def run_backbone(self, state: EarthDiTState) -> list[Tensor]:
+    def run_backbone(self, state: MSEncoderState) -> list[Tensor]:
         """Run the transformer blocks on the state's tokens. No embedding or final head is applied here."""
         if self.attention_override is not None and state.token_masks is not None:
             raise ValueError("attention_override does not combine with token masks")
@@ -1213,7 +1213,7 @@ class EarthDiT(nn.Module):
             dim, n_out, patch, static_groups, prior_idx, k=k, head_init_std=head_init_std, terms=terms
         )
 
-    def _decoder_skip(self, state: EarthDiTState, grid_hw: tuple[int, int], patch) -> Tensor | None:
+    def _decoder_skip(self, state: MSEncoderState, grid_hw: tuple[int, int], patch) -> Tensor | None:
         """The decoder's skip: every ``conv_decoder.skip_inputs`` tensor resized to the
         output grid (AEF / terrain / xt may differ in resolution but share the crop extent),
         static (T=1) inputs broadcast to the widest T, concatenated on channels."""
@@ -1233,7 +1233,7 @@ class EarthDiT(nn.Module):
         parts = [align_frames(p, t_max) for p in parts]
         return torch.cat(parts, dim=1)
 
-    def decode_tokens(self, final_tokens: list[Tensor], state: EarthDiTState) -> Tensor | list[Tensor]:
+    def decode_tokens(self, final_tokens: list[Tensor], state: MSEncoderState) -> Tensor | list[Tensor]:
         """Decode the output streams' tokens: final RMSNorm + metadata AdaLN, then the decoder
         (``conv_decoder``) or the per-patch unpatchify."""
         results: list[Tensor] = []
@@ -1262,7 +1262,7 @@ class EarthDiT(nn.Module):
         dropout_context: MemberContext | None = None,
         **data_inputs: Tensor,
     ) -> Tensor | list[Tensor]:
-        """Run the standard EarthDiT encode/backbone/decode path."""
+        """Run the standard MSEncoder encode/backbone/decode path."""
         state = self.encode_tokens(xt, t, metadata, token_masks, **data_inputs)
         state = replace(state, dropout_context=dropout_context)
         return self.decode_tokens(self.run_backbone(state), state)

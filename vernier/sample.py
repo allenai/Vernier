@@ -3,7 +3,7 @@ the learned velocity field from noise (t=0) to data (t=1).
 
 torchcfm ships no sampler, so we integrate ourselves. This is the minimal
 rectified-flow loop from flow-playground, stripped of the cascade/bandpass
-machinery — adapted to EarthDiT's ``model(noise, t, metadata=..., **streams)``
+machinery — adapted to MSEncoder's ``model(noise, t, metadata=..., **streams)``
 signature, including multi-target models (several noise streams integrated
 jointly, e.g. weather + static terrain).
 """
@@ -146,7 +146,7 @@ def regression_inputs(
     single-frame consumer of the window follows); ``ref_frame=None`` = the default
     reference (``last``, the longest lead).
 
-    All-zero xt deadlocks EarthDiT: with adaLN-Zero gates AND a zero-init head,
+    All-zero xt deadlocks MSEncoder: with adaLN-Zero gates AND a zero-init head,
     the head sees identical PE-only tokens for every sample (it can only fit the
     batch-mean residual ≈ 0, where it already is) while every upstream gradient
     carries the zero head — so nothing ever moves. The background input makes

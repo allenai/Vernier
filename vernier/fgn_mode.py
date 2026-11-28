@@ -12,7 +12,7 @@ def noise_enabled(fgn) -> bool:
 
 
 def model_ensemble_enabled(model) -> bool:
-    """True for a model whose forward returns member-major ``(K, B, ...)`` ensembles (FGNEarthDiT)."""
+    """True for a model whose forward returns member-major ``(K, B, ...)`` ensembles (FGNMSEncoder)."""
     return hasattr(getattr(model, "module", model), "fgn_rank")
 
 

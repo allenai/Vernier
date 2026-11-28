@@ -1,4 +1,4 @@
-"""Conditioning embedders for EarthDiT (all in one module).
+"""Conditioning embedders for MSEncoder (all in one module).
 
 Two composition wrappers turn a metadata dict into conditioning tensors:
 
@@ -9,7 +9,7 @@ Two composition wrappers turn a metadata dict into conditioning tensors:
 
 Each wrapper dispatches metadata-dict keys to its component embedders via their
 ``.keys`` attribute and concatenates + projects the results. The module also holds the
-rotary position-embedding helpers and the token-coordinate generators EarthDiT uses.
+rotary position-embedding helpers and the token-coordinate generators MSEncoder uses.
 """
 
 from __future__ import annotations
@@ -361,7 +361,7 @@ class SolarInsolationEmbedder(nn.Module):
 # ---------------------------------------------------------------------------
 # Rotary position embeddings (RoPE)
 # ---------------------------------------------------------------------------
-# EarthDiT rotates every attention head with two sub-blocks: an ordinary 1-D RoPE over the temporal
+# MSEncoder rotates every attention head with two sub-blocks: an ordinary 1-D RoPE over the temporal
 # token index (:func:`compute_rope_cos_sin_1d`) and a scale-aware 2-D RoPE over the physical token
 # centres (:func:`compute_rope_cos_sin_2d_phys`).
 #

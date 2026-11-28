@@ -1,4 +1,4 @@
-"""DDP conditional flow-matching trainer for EarthDiT.
+"""DDP conditional flow-matching trainer for MSEncoder.
 
 Plain PyTorch + DDP (no Lightning). Hydra composes the run from independent
 config groups (model / data / fm / optim / trainer / logger). Flow-matching
@@ -180,11 +180,11 @@ CONFIG_DIR = str(REPO_ROOT / "configs")
 
 
 def _apply_unet_size(cfg: DictConfig) -> None:
-    """``model/size=unet``: swap the composed EarthDiT model node to the SongUNetFM
+    """``model/size=unet``: swap the composed MSEncoder model node to the SongUNetFM
     adapter, REUSING the composed ``inputs`` (streams/sizes/resolutions) and
     ``adaln_embedder`` — the master config keeps driving sources and targets. The
     preset's ``unet:`` block (configs/model/size/unet.yaml) supplies the UNet
-    hyperparameters; EarthDiT-only keys (nodes, streams, outputs, PE/attention knobs)
+    hyperparameters; MSEncoder-only keys (nodes, streams, outputs, PE/attention knobs)
     are dropped. Idempotent: no-op without a ``unet:`` block or when the model is
     already a SongUNetFM (e.g. the validator reloading a saved cfg.yaml)."""
     spec = cfg.get("unet")
@@ -204,7 +204,7 @@ def _apply_unet_size(cfg: DictConfig) -> None:
 
 
 def _apply_convcnp_size(cfg: DictConfig) -> None:
-    """``model/size=convcnp``: swap the composed EarthDiT node to the ConvCNPPatch interface
+    """``model/size=convcnp``: swap the composed MSEncoder node to the ConvCNPPatch interface
     (vernier/models/convcnp.py) that the ConvCNP validation drives, REUSING the composed ``inputs``
     (hrrr = context grid, terrain + aef = descriptor) and ``adaln_embedder`` (only read for the
     metadata keys). The preset's ``convcnp:`` block supplies the hyperparameters and pins
@@ -260,7 +260,7 @@ def _apply_token_streams_off(cfg: DictConfig) -> None:
             if name not in inputs:
                 raise ValueError(f"token_streams_off: {name!r} is not a model input ({list(inputs)})")
             if nodes is None:
-                raise ValueError("token_streams_off needs the EarthDiT node graph (not the UNet adapter)")
+                raise ValueError("token_streams_off needs the MSEncoder node graph (not the UNet adapter)")
             drop = [n for n, spec in nodes.items() if name in list(spec.get("inputs", []) or [])]
             for n in drop:
                 nodes.pop(n, None)
@@ -336,12 +336,12 @@ def load_cfg(overrides: list[str] | None = None, config_name: str = "train") -> 
     apply_frame_embedder(cfg)
     apply_rope_anchor(cfg)  # forecast_corrector.rope_anchor=ref → model.rope_temporal_anchor = ref_frame
     # phys_head: validate the composed recipe and expand phys_head.solver into the
-    # prior.momentum_* knobs. AFTER the unet swap, so the 2pass EarthDiT-only check sees
+    # prior.momentum_* knobs. AFTER the unet swap, so the 2pass MSEncoder-only check sees
     # the real body. `overrides` is forwarded so a deliberate CLI prior.momentum_* is
     # rejected rather than silently replaced. Idempotent (the validator reloads cfg.yaml).
     apply_phys_head(cfg, overrides)
     if OmegaConf.select(cfg, "flex_joint.enabled", default=False):
-        raise ValueError("FlexJoint is not supported; use ordinary FGNEarthDiT (FGN, WN3 or UCast)")
+        raise ValueError("FlexJoint is not supported; use ordinary FGNMSEncoder (FGN, WN3 or UCast)")
     if (
         OmegaConf.select(cfg, "phys_head.mean_source", default="physics") != "physics"
         or OmegaConf.select(cfg, "phys_head.mean_trainable", default=False)
@@ -362,8 +362,8 @@ def _validate_fgn(cfg: DictConfig) -> None:
     if not fgn or not bool(fgn.get("enabled", False)):
         return
     target = str(OmegaConf.select(cfg, "model._target_", default=""))
-    if not target.endswith("FGNEarthDiT"):
-        raise ValueError("fgn.enabled requires model._target_=vernier.models.fgn.FGNEarthDiT; UNet is not supported")
+    if not target.endswith("FGNMSEncoder"):
+        raise ValueError("fgn.enabled requires model._target_=vernier.models.fgn.FGNMSEncoder; UNet is not supported")
     if str(cfg.get("objective", "")) != "regression" or not cfg.get("phys_head"):
         raise ValueError("FGN currently requires objective=regression with the physics_mean head")
     deterministic = bool(fgn.get("deterministic", False))
@@ -2230,7 +2230,7 @@ def decoder_internals(decoder, tokens: torch.Tensor, skip: torch.Tensor | None) 
         return None
     comp = decoder.components(tokens, skip)
     t = tokens.shape[2]
-    from vernier.models.earthdit import align_frames
+    from vernier.models.ms_encoder import align_frames
 
     sk = align_frames(skip, t).permute(0, 2, 1, 3, 4).reshape(-1, skip.shape[1], *skip.shape[-2:])
     st = sk.index_select(1, decoder.static_idx.to(sk.device)).float()
@@ -2747,7 +2747,7 @@ def eval_sample_metrics(
         # The forward batch is B_sub*E (= val.batch_size); members are sliced back out.
         # member 0 doubles as a CRPS member (the dedicated pass is gone), so val/crps
         # uses members {0..E-1} (was {1..M}) — an unbiased reshuffle; pointwise unchanged.
-        # Ordinary regressors have no ensemble. FGNEarthDiT is the exception: its
+        # Ordinary regressors have no ensemble. FGNMSEncoder is the exception: its
         # learned low-rank draw produces all K members in one vectorized forward.
         fgn_regression = regression and model_ensemble_enabled(raw_model)
         # ConvCNP (objective=convcnp_nll): a regressor with predictive distributions — its
@@ -7667,7 +7667,7 @@ def run(cfg: DictConfig) -> None:
     if cfg.trainer.compile:
         model = torch.compile(model)
     if distributed:
-        # broadcast_buffers=False: EarthDiT's buffers (ALiBi/RoPE bias) are identical
+        # broadcast_buffers=False: MSEncoder's buffers (ALiBi/RoPE bias) are identical
         # config-derived constants on every rank, so DDP's default per-forward buffer
         # broadcast is pure overhead and an avoidable sync point (it was the collective
         # that timed out on the cluster). The only buffers training UPDATES are BatchNorm

@@ -1,4 +1,4 @@
-"""Random-tensor dataset that matches an instantiated EarthDiT's geometry.
+"""Random-tensor dataset that matches an instantiated MSEncoder's geometry.
 
 The model is the source of truth for input shapes (``model.input_configs``) and
 the conditioning-metadata keys its embedders consume. This module derives both
@@ -172,7 +172,7 @@ def make_dummy_station_dataset(model, **kwargs) -> DummyStationDataset:
 def noise_stream_names(model) -> list[str]:
     """Input names of the model's noise/target streams, primary first.
 
-    EarthDiT derives them from ``output_defs`` (one per output head); models
+    MSEncoder derives them from ``output_defs`` (one per output head); models
     without the property (e.g. SongUNetFM) have a single noise stream — the
     primary input."""
     names = getattr(model, "noise_stream_names", None)

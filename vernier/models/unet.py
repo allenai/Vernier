@@ -362,11 +362,11 @@ class SongUNet(nn.Module):
 
 
 class SongUNetFM(nn.Module):
-    """EarthDiT-interface adapter around a 2D :class:`SongUNet`.
+    """MSEncoder-interface adapter around a 2D :class:`SongUNet`.
 
     Exposes the attributes the wwm pipeline reads from a model
     (``input_configs``, ``node_defs``, ``output_channels``, ``adaln_embedder``)
-    and the EarthDiT forward signature ``(xt, t, metadata=None, **data_inputs)``.
+    and the MSEncoder forward signature ``(xt, t, metadata=None, **data_inputs)``.
 
     Every input stream ``(B, C, T, h, w)`` is folded to ``(B, C*T, h, w)``,
     spatially resized to the primary ``xt`` grid when it differs (HRRR 9x9 ->
@@ -396,7 +396,7 @@ class SongUNetFM(nn.Module):
         padding_mode: str = "zeros",
     ):
         super().__init__()
-        from vernier.models.earthdit import InputConfig
+        from vernier.models.ms_encoder import InputConfig
 
         if head not in ("fine", "cells"):
             raise ValueError(f"SongUNetFM head must be 'fine' or 'cells', got {head!r}")
@@ -408,7 +408,7 @@ class SongUNetFM(nn.Module):
         # Pseudo patchify nodes in the `model_patches` schema: build_stream_crop /
         # validate_crop_geometry read these to round and check per-stream crops.
         # The UNet consumes raw pixels (patch 1 keeps e.g. the HRRR 9px round-up
-        # identical to EarthDiT's); the primary stream declares the encoder's
+        # identical to MSEncoder's); the primary stream declares the encoder's
         # total downsample factor so a target_res_px the UNet can't divide fails
         # at crop validation instead of mid-forward.
         downsample = 2 ** (len(tuple(channel_mult)) - 1)

@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 import torch
 
-from vernier.models.earthdit import EarthDiT, InputConfig
+from vernier.models.ms_encoder import MSEncoder, InputConfig
 from vernier.models.embed import (
     anchor_index,
     compute_rope_cos_sin_1d,
@@ -27,7 +27,7 @@ TOL = 1e-5
 
 def _joint2(**kw):
     """A 4-frame fine stream and a 2-frame coarse stream (unequal T, unequal resolution)."""
-    return EarthDiT(
+    return MSEncoder(
         inputs={"noise": InputConfig([2, 4, 8, 8], [1, 1, 1]), "cond": InputConfig([2, 2, 2, 2], [2, 2, 2])},
         nodes={
             "p0": {"type": "patchify", "inputs": ["noise"], "dim": D, "patch": [1, 2, 2]},
@@ -135,7 +135,7 @@ def test_buffers_are_temporal_index_rope_next_to_physical_spatial_rope():
 
 def test_cross_stream_consistency_in_model():
     """Tokens of two streams at the same physical position get the same spatial rotation."""
-    m = EarthDiT(
+    m = MSEncoder(
         inputs={"noise": InputConfig([2, 1, 8, 8], [1, 1, 1]), "cond": InputConfig([2, 1, 4, 4], [1, 2, 2])},
         nodes={
             "p0": {"type": "patchify", "inputs": ["noise"], "dim": D, "patch": [1, 2, 2]},
@@ -170,7 +170,7 @@ def test_rope_norm_sets_the_reference_stride(norm, scale):
 def test_static_stream_pinned_to_token_center():
     """A static (T=1, conv 2d) stream is pinned to the temporal TOKEN centre: its
     temporal sub-block equals that of a dynamic token at the centre token index."""
-    m = EarthDiT(
+    m = MSEncoder(
         inputs={"noise": InputConfig([2, 3, 8, 8], [1, 1, 1]), "cond": InputConfig([2, 1, 8, 8], [1, 1, 1])},
         nodes={
             "p0": {"type": "patchify", "inputs": ["noise"], "dim": D, "patch": [1, 2, 2]},
@@ -195,7 +195,7 @@ def test_static_stream_pinned_to_token_center():
 
 def test_temporal_block_uses_pooled_token_indices():
     """A temporal patch of 3 over 6 frames gives token indices 0, 1 (not frame numbers)."""
-    m = EarthDiT(
+    m = MSEncoder(
         inputs={"noise": InputConfig([2, 6, 8, 8], [1, 1, 1]), "cond": InputConfig([2, 6, 8, 8], [1, 1, 1])},
         nodes={
             "p0": {"type": "patchify", "inputs": ["noise"], "dim": D, "patch": [3, 2, 2]},
@@ -215,7 +215,7 @@ def test_temporal_block_uses_pooled_token_indices():
 
 def _anchor_model(**kw):
     """5-frame conditioner, single-frame primary (the multi-hour forecast window shape) + a static stream."""
-    return EarthDiT(
+    return MSEncoder(
         inputs={
             "noise": InputConfig([2, 1, 8, 8], [1, 1, 1]),
             "cond": InputConfig([2, 5, 8, 8], [1, 1, 1]),

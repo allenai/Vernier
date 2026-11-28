@@ -34,7 +34,7 @@ def apply_temperature_targets(cfg):
     if OmegaConf.select(cfg, "flex_joint.enabled", default=False):
         raise ValueError("Temperature targets are not yet supported by the separate FlexJoint corrector")
     if mode == "multi_xt" and (OmegaConf.select(cfg, "model.pixel_decoder") or cfg.get("unet")):
-        raise ValueError("multi_xt requires regular EarthDiT decoding (no PixelDiT)")
+        raise ValueError("multi_xt requires regular MSEncoder decoding (no PixelDiT)")
     with open_dict(cfg):
         cfg.dataset.datasets.stations.variables = VARIABLES
         cfg.dataset.datasets.hrrr.data_vars.lr = VARIABLES
@@ -47,7 +47,7 @@ def apply_temperature_targets(cfg):
         cfg.val.var_names = VARIABLES if mode == "single_xt" else VARIABLES[:2]
         if mode == "multi_xt" and "xt_temp" not in cfg.model.inputs:
             if "nodes" not in cfg.model:
-                raise ValueError("multi_xt requires regular EarthDiT decoding")
+                raise ValueError("multi_xt requires regular MSEncoder decoding")
             for src, dst in (("xt", "xt_temp"), ("hrrr", "hrrr_temp")):
                 original = cfg.model.inputs[src]
                 view = deepcopy(OmegaConf.to_container(original, resolve=False))

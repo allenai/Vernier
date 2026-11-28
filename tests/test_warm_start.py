@@ -14,7 +14,7 @@ from omegaconf import OmegaConf
 
 from vernier.ddp import EMA
 from vernier.forecast_oneshot import load_oneshot_weights, oneshot_enabled
-from vernier.models.fgn import FGNEarthDiT, is_fgn_noise_key
+from vernier.models.fgn import FGNMSEncoder, is_fgn_noise_key
 from vernier.train import load_cfg
 
 TINY = [
@@ -60,7 +60,7 @@ def test_deterministic_checkpoint_warm_starts_the_probabilistic_model(det, prob,
     ckpt = _checkpoint(_cfg(det))
     torch.manual_seed(1)
     model = instantiate(cfg.model)
-    assert isinstance(model, FGNEarthDiT)
+    assert isinstance(model, FGNMSEncoder)
     fresh_init = {k: v.clone() for k, v in model.state_dict().items()}
     ema = EMA(model, decay=0.99)
     load_oneshot_weights(model, ema, ckpt, cfg)
@@ -80,12 +80,12 @@ def test_probabilistic_checkpoint_of_the_same_configuration_loads_strictly():
     cfg = _cfg("vernier_prob_weather")
     ckpt = _checkpoint(cfg)
     proceed = copy.deepcopy(cfg)
-    proceed.init_weights_allow_plain_earthdit = False
+    proceed.init_weights_allow_plain_ms_encoder = False
     model = instantiate(proceed.model)
     load_oneshot_weights(model, None, ckpt, proceed)
     assert all(torch.equal(v, ckpt["model"][k]) for k, v in model.state_dict().items())
-    with pytest.raises(ValueError, match="init_weights_allow_plain_earthdit"):
-        load_oneshot_weights(model, None, ckpt, cfg)  # the flag is for a plain EarthDiT source only
+    with pytest.raises(ValueError, match="init_weights_allow_plain_ms_encoder"):
+        load_oneshot_weights(model, None, ckpt, cfg)  # the flag is for a plain MSEncoder source only
     other = _checkpoint(_cfg("vernier_prob_global"))
     with pytest.raises(ValueError, match="model configuration differs"):
         load_oneshot_weights(model, None, other, proceed)  # the other noise path

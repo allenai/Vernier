@@ -5,8 +5,8 @@ from copy import deepcopy
 import pytest
 import torch
 
-from vernier.models.earthdit import AdaLNModulation, EarthDiT, InputConfig
-from vernier.models.fgn import FGNEarthDiT
+from vernier.models.ms_encoder import AdaLNModulation, MSEncoder, InputConfig
+from vernier.models.fgn import FGNMSEncoder
 from vernier.models.member_dropout import indexed_member_context
 
 
@@ -36,7 +36,7 @@ def model_args():
 
 
 def make_model(*, streams=("xt", "aef", "terrain")):
-    model = FGNEarthDiT(
+    model = FGNMSEncoder(
         **model_args(),
         fgn={
             "mode": "spatial",
@@ -129,7 +129,7 @@ def test_disabled_static_stream_is_rejected():
     args = model_args()
     args["streams"].remove("aef_patch")
     with pytest.raises(ValueError, match="one enabled dedicated stream"):
-        EarthDiT(**args, dropout={"p": 0.1, "streams": ["aef"]})
+        MSEncoder(**args, dropout={"p": 0.1, "streams": ["aef"]})
 
 
 def test_all_selected_streams_compile_with_finite_backward():

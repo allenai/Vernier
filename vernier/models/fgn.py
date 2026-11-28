@@ -1,4 +1,4 @@
-"""Probabilistic variant of :class:`EarthDiT`: one low-rank noise draw per ensemble member,
+"""Probabilistic variant of :class:`MSEncoder`: one low-rank noise draw per ensemble member,
 injected through per-block AdaLN, plus member dropout."""
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 
-from .earthdit import EarthDiT, EarthDiTState, check_fixed_options
+from .ms_encoder import MSEncoder, MSEncoderState, check_fixed_options
 from .member_dropout import MemberContext
 
 
@@ -27,7 +27,7 @@ class FGNAdaLNModulation(nn.Module):
     The condition may be global ``(B,D)`` (global noise) or spatial
     ``(B,N,D)`` (weather-conditioned noise). The projection is pointwise in both
     cases. A small nonzero initialization is intentional: zero initialization
-    would make all ensemble members equal behind EarthDiT's initially closed
+    would make all ensemble members equal behind MSEncoder's initially closed
     AdaLN-Zero residual gates.
     """
 
@@ -57,10 +57,10 @@ _FIXED_FGN_OPTIONS: dict[str, tuple | None] = {
 }
 
 
-class FGNEarthDiT(EarthDiT):
-    """EarthDiT with one low-rank draw ``z ~ N(0, I_rank)`` per ensemble member.
+class FGNMSEncoder(MSEncoder):
+    """MSEncoder with one low-rank draw ``z ~ N(0, I_rank)`` per ensemble member.
 
-    EarthDiT owns the complete deterministic architecture. This subclass maps ``z`` to a
+    MSEncoder owns the complete deterministic architecture. This subclass maps ``z`` to a
     condition of the primary stream, and every block adds the AdaLN deltas its
     :class:`FGNAdaLNModulation` head (``blocks.N.spatial_modulation``) predicts from it. Two
     noise paths, selected by ``fgn.mode`` / ``fgn.surface_source``:
@@ -149,7 +149,7 @@ class FGNEarthDiT(EarthDiT):
             )
         return nodes[0], frames, height, width, frames != primary_frames
 
-    def _weather_surface(self, state: EarthDiTState) -> Tensor:
+    def _weather_surface(self, state: MSEncoderState) -> Tensor:
         """The fused W_h field at every primary token, (B, T*H*W, D), before it multiplies the noise.
 
         W_h is applied to the initial HRRR-forecast tokens on their coarse grid (5x5 for an
@@ -181,7 +181,7 @@ class FGNEarthDiT(EarthDiT):
     def _repeat_batch(x: Tensor, members: int) -> Tensor:
         return x.repeat(members, *([1] * (x.ndim - 1)))
 
-    def _member_latents(self, state: EarthDiTState, members: int, z: Tensor | None) -> Tensor:
+    def _member_latents(self, state: MSEncoderState, members: int, z: Tensor | None) -> Tensor:
         """The ``(K, B, rank)`` member latents: ``z`` when given, a fresh standard-normal draw otherwise."""
         B = state.batch_size
         reference = state.stream_tokens[0]
@@ -191,7 +191,7 @@ class FGNEarthDiT(EarthDiT):
             raise ValueError(f"z must have shape {(members, B, self.fgn_rank)}, got {tuple(z.shape)}")
         return z.to(device=reference.device, dtype=reference.dtype)
 
-    def _noise_condition(self, state: EarthDiTState, z: Tensor) -> Tensor:
+    def _noise_condition(self, state: MSEncoderState, z: Tensor) -> Tensor:
         """The primary stream's condition for the ``(K, B, rank)`` latents: member-major
         ``(K*B, D)`` (global) or ``(K*B, N, D)`` (weather)."""
         members, B = z.shape[:2]
@@ -201,7 +201,7 @@ class FGNEarthDiT(EarthDiT):
         q = self.latent_mlp(z)
         return q.reshape(members * B, q.shape[-1])
 
-    def _repeat_state(self, state: EarthDiTState, members: int) -> EarthDiTState:
+    def _repeat_state(self, state: MSEncoderState, members: int) -> MSEncoderState:
         """Pure member-major batching, with no dependency on a noise module."""
         if members == 1:
             return state

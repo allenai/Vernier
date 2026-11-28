@@ -1,4 +1,4 @@
-"""Shared forecast-window conditioning for EarthDiT and its ensemble modes."""
+"""Shared forecast-window conditioning for MSEncoder and its ensemble modes."""
 
 from omegaconf import DictConfig, OmegaConf, open_dict
 

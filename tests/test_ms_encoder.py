@@ -1,4 +1,4 @@
-"""Tests for the single-file EarthDiT. Tiny model, all configs of importance."""
+"""Tests for the single-file MSEncoder. Tiny model, all configs of importance."""
 
 from __future__ import annotations
 
@@ -8,9 +8,9 @@ import torch.nn.functional as F
 from torch.nn.attention.flex_attention import create_block_mask
 
 from vernier.models.covariate_decoder import CovariateDecoder
-from vernier.models.earthdit import (
+from vernier.models.ms_encoder import (
     ConvTokenDecoder,
-    EarthDiT,
+    MSEncoder,
     InputConfig,
     JointAttention,
     PermutedBlockMask,
@@ -42,7 +42,7 @@ NUM_BLOCKS = 2
 
 def _make_2stream(**kw):
     """Two equal-dim streams, unequal T (4 vs 2) and unequal spatial res."""
-    return EarthDiT(
+    return MSEncoder(
         inputs={
             "noise": InputConfig([2, 4, 8, 8], [1, 1, 1]),
             "cond": InputConfig([2, 2, 2, 2], [2, 2, 2]),
@@ -93,7 +93,7 @@ def _open_gates(model, seed=0):
 
 def _make_3stream_diff_dims(**kw):
     """Three streams with heterogeneous dims (64/64/32)."""
-    return EarthDiT(
+    return MSEncoder(
         inputs={
             "noise": InputConfig([3, 8, 32, 32], [1, 1, 1]),
             "cond": InputConfig([2, 8, 32, 32], [1, 1, 1]),
@@ -142,7 +142,7 @@ def _fwd_3stream(model):
 
 class TestStreamConfigs:
     def test_single_stream(self):
-        model = EarthDiT(
+        model = MSEncoder(
             inputs={"noise": InputConfig([2, 4, 8, 8], [1, 1, 1])},
             nodes={"p0": {"type": "patchify", "inputs": ["noise"], "dim": D, "patch": [1, 2, 2]}},
             streams=["p0"],
@@ -162,7 +162,7 @@ class TestStreamConfigs:
     def test_concat_patchify_and_input_without_a_stream(self):
         """One node patchifies two inputs (channel concat); an input no node reads is still a model
         input (it can feed the decoder skip) but adds no tokens."""
-        model = EarthDiT(
+        model = MSEncoder(
             inputs={
                 "noise": InputConfig([2, 4, 8, 8], [1, 1, 1]),
                 "cond": InputConfig([3, 4, 8, 8], [1, 1, 1]),
@@ -186,7 +186,7 @@ class TestStreamConfigs:
         assert _fwd_2stream(model).shape == (B, 2, 4, 8, 8)
 
     def test_two_outputs(self):
-        model = EarthDiT(
+        model = MSEncoder(
             inputs={"noise": InputConfig([2, 1, 8, 8], [1, 1, 1]), "other": InputConfig([3, 1, 8, 8], [1, 1, 1])},
             nodes={
                 "p0": {"type": "patchify", "inputs": ["noise"], "dim": D, "patch": [1, 2, 2]},
@@ -366,8 +366,8 @@ class TestConditioning:
             num_heads=NUM_HEADS,
         )
         torch.manual_seed(0)
-        model = EarthDiT(**kw, frame_embedder=frame_emb)
-        plain = EarthDiT(**kw)
+        model = MSEncoder(**kw, frame_embedder=frame_emb)
+        plain = MSEncoder(**kw)
         plain.load_state_dict(model.state_dict(), strict=False)
         noise, t, cond = torch.randn(B, 2, 1, 8, 8), torch.zeros(B), torch.randn(B, 2, 3, 2, 2)
         meta = {"hour_frames": torch.tensor([[1.0, 2.0, 3.0]]), "doy_frames": torch.tensor([[10.0, 10.0, 10.0]])}
@@ -491,7 +491,7 @@ class TestAttentionMasks:
 
 def _make_static_plus_3d(noise_t=3, **kw):
     """A 3D stream (noise, T=noise_t) + a static 2D stream (aef, T=1), same grid."""
-    return EarthDiT(
+    return MSEncoder(
         inputs={
             "noise": InputConfig([2, noise_t, 8, 8], [1, 1, 1]),
             "aef": InputConfig([2, 1, 8, 8], [1, 1, 1]),
@@ -544,7 +544,7 @@ class TestStatic2DStream:
 class TestErrors:
     def test_dim_not_divisible_by_heads(self):
         with pytest.raises(AssertionError, match="divisible"):
-            EarthDiT(
+            MSEncoder(
                 inputs={"noise": InputConfig([2, 4, 8, 8], [1, 1, 1])},
                 nodes={
                     "p0": {
@@ -594,7 +594,7 @@ class TestErrors:
         )
         kw.update(change)
         with pytest.raises((ValueError, AssertionError), match=match):
-            EarthDiT(**kw)
+            MSEncoder(**kw)
 
 
 # ---------------------------------------------------------------------------
@@ -723,7 +723,7 @@ class TestConvDecoderSkip:
     def test_skip_inputs_with_different_frame_counts(self):
         # noise (T=4) and dyn (T=2) as skips: both > 1 and unequal -> each goes to the token grid
         torch.manual_seed(0)
-        model = EarthDiT(
+        model = MSEncoder(
             inputs={
                 "noise": InputConfig([2, 4, 8, 8], [1, 1, 1]),
                 "cond": InputConfig([2, 2, 2, 2], [2, 2, 2]),
@@ -857,7 +857,7 @@ def _make_covariate(conv_decoder=None, **kw):
         "psi_band_sigmas": [],
     }
     cd.update(conv_decoder or {})
-    return EarthDiT(
+    return MSEncoder(
         inputs={
             "xt": InputConfig([2, 1, 8, 8], [1, 1, 1]),
             "terrain": InputConfig([3, 1, 8, 8], [1, 1, 1]),

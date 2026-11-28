@@ -1,4 +1,4 @@
-"""Focused tests for the probabilistic EarthDiT (FGNEarthDiT): global and weather-conditioned noise."""
+"""Focused tests for the probabilistic MSEncoder (FGNMSEncoder): global and weather-conditioned noise."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ import pytest
 import torch
 
 from vernier.metrics import masked_fair_crps, masked_fair_crps_sums
-from vernier.models.earthdit import EarthDiT, InputConfig
-from vernier.models.fgn import FGNAdaLNModulation, FGNEarthDiT, is_fgn_noise_key
+from vernier.models.ms_encoder import MSEncoder, InputConfig
+from vernier.models.fgn import FGNAdaLNModulation, FGNMSEncoder, is_fgn_noise_key
 from vernier.train import (
     _combine_val_metrics,
     _ensemble_viz_label,
@@ -49,7 +49,7 @@ def _graph():
 
 
 def _model(noise="weather", *, zero_init_output=False, num_blocks=1, **fgn):
-    return FGNEarthDiT(
+    return FGNMSEncoder(
         **_graph(),
         num_blocks=num_blocks,
         zero_init_output=zero_init_output,
@@ -57,8 +57,8 @@ def _model(noise="weather", *, zero_init_output=False, num_blocks=1, **fgn):
     )
 
 
-def _earthdit_model():
-    return EarthDiT(**_graph(), num_blocks=1, zero_init_output=False)
+def _ms_encoder_model():
+    return MSEncoder(**_graph(), num_blocks=1, zero_init_output=False)
 
 
 def _inputs(batch=2):
@@ -132,9 +132,9 @@ def test_global_noise_is_one_vector_per_member_and_reaches_every_block():
 
 
 @pytest.mark.parametrize("noise", ["weather", "global"])
-def test_noise_keys_are_exactly_the_parameters_added_to_earthdit(noise):
+def test_noise_keys_are_exactly_the_parameters_added_to_ms_encoder(noise):
     torch.manual_seed(3)
-    plain = _earthdit_model()
+    plain = _ms_encoder_model()
     torch.manual_seed(3)
     model = _model(noise)
     added = [k for k in model.state_dict() if k not in plain.state_dict()]
@@ -158,8 +158,8 @@ def test_latents_are_drawn_when_not_given_and_validated_when_given():
         model(xt, t, **data, num_members=0)
 
 
-def test_non_fgn_earthdit_has_no_spatial_parameters_or_behavior():
-    model = _earthdit_model()
+def test_non_fgn_ms_encoder_has_no_spatial_parameters_or_behavior():
+    model = _ms_encoder_model()
     xt, t, data = _inputs()
     state = model.encode_tokens(xt, t, **data)
     assert state.spatial_condition is None

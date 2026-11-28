@@ -4,15 +4,15 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from vernier.models.earthdit import InputConfig
-from vernier.models.fgn import FGNEarthDiT
+from vernier.models.ms_encoder import InputConfig
+from vernier.models.fgn import FGNMSEncoder
 
 
 def _model(source="hrrr", *, frames=1, hrrr_frames=None, input_dropout=None, **fgn_extra):
     """xt 8x8 (patch 2 -> 4x4 tokens); hrrr 2x2 cells of 4 px tile the same footprint (registered)."""
     hrrr_frames = frames if hrrr_frames is None else hrrr_frames
     fgn = {"mode": "spatial", "rank": 3, "injection": "spatial_adaln", "surface_source": source, **fgn_extra}
-    return FGNEarthDiT(
+    return FGNMSEncoder(
         inputs={
             "xt": InputConfig([2, frames, 8, 8], [1, 1, 1]),
             "terrain": InputConfig([3, 1, 8, 8], [1, 1, 1]),
@@ -131,7 +131,7 @@ def test_unsupported_settings_fail_loudly(kwargs, message):
 
 def test_hrrr_source_needs_the_hrrr_forecast_input():
     with pytest.raises(ValueError, match="hrrr"):
-        FGNEarthDiT(
+        FGNMSEncoder(
             inputs={"xt": InputConfig([2, 1, 8, 8], [1, 1, 1]), "terrain": InputConfig([3, 1, 8, 8], [1, 1, 1])},
             nodes={
                 "p_xt": {"type": "patchify", "inputs": ["xt"], "dim": 16, "patch": [1, 2, 2]},
