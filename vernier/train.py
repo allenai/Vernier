@@ -2126,28 +2126,6 @@ def _crop_offset(v) -> tuple[int, int]:
 
 
 @torch.no_grad()
-def decoder_internals(decoder, tokens: torch.Tensor, skip: torch.Tensor | None) -> dict | None:
-    """The CovariateDecoder's terms for one batch (fp16, CPU, ``(B*T, ·, H, W)``): ``c``, ``aphi``,
-    ``gpf``, ``g``, ``a_rms``, ``phi``, ``prior_fine``, plus two static summaries — ``terrain`` (the
-    first static skip channel) and ``static_edge`` (mean gradient magnitude over all static channels,
-    where land cover / embedding / terrain change). None for decoders without ``components``."""
-    if skip is None or not hasattr(decoder, "components"):
-        return None
-    comp = decoder.components(tokens, skip)
-    t = tokens.shape[2]
-    from vernier.models.ms_encoder import align_frames
-
-    sk = align_frames(skip, t).permute(0, 2, 1, 3, 4).reshape(-1, skip.shape[1], *skip.shape[-2:])
-    st = sk.index_select(1, decoder.static_idx.to(sk.device)).float()
-    gy = F.pad(st[..., 1:, :] - st[..., :-1, :], (0, 0, 0, 1))
-    gx = F.pad(st[..., :, 1:] - st[..., :, :-1], (0, 1, 0, 0))
-    out = {k: v.detach().float().cpu().half() for k, v in comp.items()}
-    out["terrain"] = st[:, :1].cpu().half()
-    out["static_edge"] = (gx.square() + gy.square()).sqrt().mean(1, keepdim=True).cpu().half()
-    return out
-
-
-@torch.no_grad()
 def eval_sample_metrics(
     raw_model,
     eval_loader,

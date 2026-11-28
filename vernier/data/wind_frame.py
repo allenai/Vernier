@@ -96,19 +96,6 @@ def grid_angle(lon: Any, lov: float, latin1: float, latin2: float) -> Any:
     return _SIGN * n * wrap180(lon - float(lov)) * (math.pi / 180.0)
 
 
-def _cos_sin(a: Any) -> tuple[Any, Any]:
-    if isinstance(a, float | int):
-        return math.cos(a), math.sin(a)
-    try:
-        import torch
-
-        if isinstance(a, torch.Tensor):
-            return torch.cos(a), torch.sin(a)
-    except ImportError:  # pragma: no cover - torch is a hard dependency of the package
-        pass
-    return np.cos(a), np.sin(a)
-
-
 def rotate_grid_to_earth(u: Any, v: Any, cos_a: Any, sin_a: Any) -> tuple[Any, Any]:
     """Grid-relative ``(u, v)`` -> earth-relative. numpy / xarray / torch inputs."""
     return cos_a * u + sin_a * v, -sin_a * u + cos_a * v

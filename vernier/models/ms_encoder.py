@@ -491,15 +491,6 @@ def stream_coords_3d(stream_infos, physical: bool, t_anchor="centre") -> list[Te
     return coords
 
 
-def spatial_yx(stream_infos, coords_3d: list[Tensor]) -> Tensor:
-    """Packed ``(S_total, 2)`` ``(y, x)`` coords from the first frame of each stream."""
-    spatial = []
-    for sinfo, c in zip(stream_infos, coords_3d):
-        _, n_h, n_w = sinfo.grid_shape
-        spatial.append(c[: n_h * n_w, 1:])
-    return torch.cat(spatial, dim=0)
-
-
 def map_frame_embed_to_stream_time(frame_embed: Tensor, stream_time_tokens: int) -> Tensor:
     if frame_embed.ndim != 3:
         raise ValueError("frame_embed must have shape (B, T, D)")
