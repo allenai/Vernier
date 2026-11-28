@@ -25,16 +25,6 @@ def test_lead_bucket_ids():
     assert _lead_bucket_ids(lead).tolist() == [-1, 0, 0, 1, 1, 2, 3, 4, 5, 5, -1]
 
 
-def test_lead_mid_bucket():
-    """Viz sample selection accepts leads at ~mid-bucket only (±width/4, min ±1h)."""
-    from vernier.train import _lead_mid_bucket
-
-    assert _lead_mid_bucket(3.5) == 0 and _lead_mid_bucket(2) == 0 and _lead_mid_bucket(5) == 0
-    assert _lead_mid_bucket(1) is None and _lead_mid_bucket(6) is None  # bucket edges rejected
-    assert _lead_mid_bucket(10) == 1 and _lead_mid_bucket(42) == 5 and _lead_mid_bucket(30) == 4
-    assert _lead_mid_bucket(37) is None and _lead_mid_bucket(0) is None and _lead_mid_bucket(-1) is None
-
-
 def test_combine_derives_skill_and_drops_mse():
     """Per-bucket DUAL skill: skill_fc = 1 - mse/mse_hrrr, skill_an = 1 - mse/mse_an_ref
     (when the analysis baseline rode the batch); mse + both baselines then POP from the

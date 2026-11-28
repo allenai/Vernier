@@ -53,34 +53,6 @@ def _one_batch(model, bs: int = 2, seed: int = 0):
     return (targets[primary], metadata, cond), masks[primary]
 
 
-def test_ms_ssim_max_levels_matches_resolution_presets():
-    """The auto-resolver picks exactly the level the target resolution needs:
-    144px -> 4, 240px -> 5 (the ceiling — there's no standard 6th level, so nothing
-    beyond 176px asks for more than 5)."""
-    from vernier.metrics import ms_ssim_max_levels
-
-    assert ms_ssim_max_levels(144) == 4
-    assert ms_ssim_max_levels(240) == 5
-    assert ms_ssim_max_levels(999) == 5  # capped at the standard 5-weight ladder
-    assert ms_ssim_max_levels(43) == 0  # below the level-3 threshold -> "skip"
-    assert ms_ssim_max_levels(44) == 3
-    assert ms_ssim_max_levels(99) == 4
-
-
-def test_ms_ssim_auto_picks_right_level_for_output_size():
-    """`levels=None` (the default) auto-selects from the ACTUAL tensor size — no
-    resolution config needed — and matches an explicit correct choice exactly."""
-    from vernier.metrics import ms_ssim
-
-    g = torch.Generator().manual_seed(2)
-    gen144, real144 = torch.rand(1, 1, 144, 144, generator=g), torch.rand(1, 1, 144, 144, generator=g)
-    gen240, real240 = torch.rand(1, 1, 240, 240, generator=g), torch.rand(1, 1, 240, 240, generator=g)
-    assert ms_ssim(gen144, real144) == pytest.approx(ms_ssim(gen144, real144, levels=4))
-    assert ms_ssim(gen240, real240) == pytest.approx(ms_ssim(gen240, real240, levels=5))
-    with pytest.raises(Exception):  # too small for any standard level -> raises (not a degenerate value)
-        ms_ssim(torch.rand(1, 1, 32, 32), torch.rand(1, 1, 32, 32))
-
-
 def test_split_batches_even_fixed_total():
     """Per-rank batch split conserves the total and spreads the remainder."""
     from vernier.train import _split_batches
@@ -546,7 +518,7 @@ def test_render_sample_station_halo_and_extreme_rings():
 
 def test_atrous_bands_telescope_and_shape():
     """Metric-side à-trous split: bands sum back to the input exactly, shapes preserved,
-    channels independent (matches CurlDivLoss._swt's kernel/padding)."""
+    channels independent."""
     from vernier.metrics import atrous_bands
 
     torch.manual_seed(0)

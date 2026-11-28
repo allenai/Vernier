@@ -552,27 +552,6 @@ def test_phys_figure_takes_an_observation_cell():
     assert "ECOSTRESS skin_t" in titled
 
 
-def test_thermo_prior_phys_is_background_plus_sigma_residual_in_var_order():
-    """thermo_prior_phys = background + sigma * r on the thermo channels, in var_names order
-    whatever the prior's channel order; None without a thermo prior."""
-    from vernier.data.transforms import denormalize
-    from vernier.train import thermo_prior_phys
-
-    names = ["t2m", "td", "u10", "v10"]
-    g = torch.Generator().manual_seed(0)
-    hrrr = torch.randn(4, 1, 8, 8, generator=g)
-    pres = torch.zeros(4, 1, 8, 8)
-    pres[1] = 0.5  # the prior's td channel sits at index 1 ...
-    pres[0] = -0.25  # ... and t2m at index 0
-    kw = dict(mode="nearest", resid_name="const:t2m=4,td=5,u10=2.5,v10=2.5", hrrr_name="hrrr_an")
-    out = thermo_prior_phys(pres, hrrr, names, {"td": 1, "t2m": 0}, **kw)
-    bg = denormalize(hrrr[:2], "hrrr_an", ["t2m", "td"], dim=0)
-    assert out is not None and tuple(out.shape) == (2, 1, 8, 8)
-    assert torch.allclose(out[0], bg[0] + 4.0 * -0.25, atol=1e-4)  # t2m: sigma 4 K
-    assert torch.allclose(out[1], bg[1] + 5.0 * 0.5, atol=1e-4)  # td: sigma 5 K
-    assert thermo_prior_phys(pres, hrrr, names, {}, **kw) is None
-
-
 # Default thermo pins (fit with prior.thermo.gamma_eff_max = 0.0098); the septpins / julypins
 # recipes carry the other two sets.
 DEFAULT_PINS = {"gamma_t": 0.00269, "gamma_td": 0.00426, "gamma_t_stab": 0.00875, "cold_pool_c": 0.00863}

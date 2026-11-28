@@ -743,102 +743,6 @@ def joint_flow(matcher, x0s: dict, x1s: dict, t=None):
     return t, xts, uts
 
 
-def station_fm_loss(v_hat, u, mask, chan_w=None, *, t=None, huber_delta=0.0, r_weight=None):
-    """Sparse-station FM velocity term: ``(v̂ − u)²`` (× per-channel ``chan_w``) pooled
-    over the station ``mask``, normalized by the valid-cell count (count-pooling — the
-    xt_source=stations objective).
-
-    ROBUST (Huber) OPTION — ``huber_delta`` (``phys.station_huber_delta``) caps the
-    per-cell penalty in ENDPOINT (prediction) space, to blunt representativeness-error
-    "bullseyes" (a gauge whose value the smooth field physically cannot match). On the
-    straight FM path the endpoint error is ``ê = (1−t)·e`` where ``e = v̂ − u`` is the
-    per-station VELOCITY error, so a per-sample, t-scaled velocity threshold
-
-        δ_v(t) = δ / max(1 − t, eps)          # eps = 1e-3 (keeps t→1 finite)
-
-    makes the cap trigger EXACTLY when the endpoint error ``|ê| = (1−t)|e|`` exceeds ``δ``.
-    ``δ`` is a scalar knob in residual-normalized (z) units — the wind residual std is
-    ~2.5 m/s, so ``δ=1.0`` ≈ 2.5 m/s of endpoint slack. Below the threshold the per-cell
-    term is the plain velocity MSE ``e²`` (BYTE-IDENTICAL, gradient ``2e``); above it it
-    switches to the continuous linear tail ``2·δ_v·(|e| − ½·δ_v)``, whose value AND
-    gradient match the quadratic at ``|e|=δ_v`` and whose gradient magnitude then
-    SATURATES at ``2·δ_v`` (= ``2δ / (1−t)``) — the capped-gradient tail.
-
-    ``huber_delta == 0.0`` (the default / OFF) SKIPS the Huber entirely: the code path and
-    the returned value are bit-for-bit the pre-change MSE (no threshold, no ``torch.where``).
-
-    ``r_weight`` is a MINIMAL per-station observation-precision hook: a broadcastable
-    per-cell weight tensor (a future per-station R⁻¹ / representativeness map) multiplied
-    into the per-cell penalty before the masked mean. ``None`` = uniform (no-op, the only
-    mode wired today). A GLOBAL scalar R is deliberately NOT offered — it is degenerate
-    (a pure rescale of the whole term, absorbed by ``lambda_station``)."""
-    e = v_hat - u
-    if huber_delta and huber_delta > 0.0:
-        # VELOCITY-space Huber with a per-sample, t-scaled threshold (see docstring). t is
-        # (B,) → broadcast over (B,C,T,H,W); the eps clamp keeps t→1 finite (no ÷0). The
-        # quadratic branch is exactly e² (== the OFF-path MSE) so nothing changes where the
-        # cap is inactive; the linear branch is continuous in value and gradient at |e|=δ_v.
-        if t is None:
-            raise ValueError("station_fm_loss: huber_delta>0 requires the per-sample flow time t")
-        eps = 1e-3
-        one_minus_t = (1.0 - t.to(e.dtype)).clamp_min(eps).view(-1, *([1] * (e.dim() - 1)))
-        delta_v = huber_delta / one_minus_t
-        abs_e = e.abs()
-        se = torch.where(abs_e <= delta_v, e * e, 2.0 * delta_v * abs_e - delta_v * delta_v)
-    else:
-        se = e**2
-    if chan_w is not None:
-        se = se * chan_w.view(1, -1, 1, 1, 1)
-    if r_weight is not None:
-        se = se * r_weight
-    m = mask.float()
-    return (se * m).sum() / m.sum().clamp(min=1.0)
-
-
-def derived_ws_loss(pred_uv, tgt_uv, hrrr_uv, mask_uv, t, spec):
-    """Derived wind-SPEED coherence term (``cfg.ws``; spec from :func:`build_ws_spec`)
-    → scalar tensor.
-
-    Both sides are mapped to the PHYSICAL absolute wind vector — de-residualized onto
-    the HRRR background with the path's residual stats — and reduced to the speed
-    ``|(u,v)|``; the loss is a masked, per-sample ``t^p``-gated MSE of the two speeds
-    (m/s)². It supervises the MAGNITUDE of the generated vector without a wind_speed
-    channel: a pure rotation of the predicted vector has zero loss, so direction is
-    left entirely to the component-wise FM term.
-
-    ``pred_uv`` / ``tgt_uv`` / ``hrrr_uv`` are the (u10, v10) channel slices
-    ``(B,2,T,H,W)`` of the reconstruction ``x1_hat = xt + (1−t)·v̂``, the residual
-    TARGET, and the (z-scored) HRRR conditioner. ``mask_uv`` (``(B,1,T,H,W)`` bool;
-    ``None`` = dense) marks cells where BOTH components are observed. The caller
-    picks (target, mask) per ``xt_source``: station residual + station mask
-    (stations/bandsplit) or the dense sims residual + None (sims mode; r_sim
-    arrives already converted to the MODEL's residual z-units — build_sims_spec's
-    to_model_z — so one stats table de-residualizes every path)."""
-    from vernier.data.transforms import residual_to_absolute
-
-    def _speed(resid_uv: torch.Tensor, resid_name: str) -> torch.Tensor:
-        a = residual_to_absolute(
-            resid_uv,
-            hrrr_uv,
-            mode=spec["residual_mode"],
-            variables=["u10", "v10"],
-            resid_name=resid_name,
-            hrrr_name=spec["bg_stats_name"],
-            dim=1,
-        )
-        return a.pow(2).sum(1, keepdim=True).clamp_min(1e-12).sqrt()
-
-    sp_pred = _speed(pred_uv, spec["resid_name"])
-    sp_tgt = _speed(tgt_uv, spec["resid_name"])
-    m = mask_uv.float() if mask_uv is not None else torch.ones_like(sp_tgt)
-    gate = t.float().pow(spec["t_power"])
-    se = (sp_pred - sp_tgt) ** 2 * m
-    cnt = m.flatten(1).sum(1)
-    per = se.flatten(1).sum(1) / cnt.clamp(min=1.0)  # per-sample masked mean, (m/s)²
-    gate = gate * (cnt > 0).float()  # drop samples with no valid (u,v) pair
-    return (per * gate).sum() / gate.sum().clamp(min=1e-8)
-
-
 def _stream_variables(cfg: DictConfig, model) -> dict[str, list[str]]:
     """``{noise stream: ordered FULL variable list of the dataset child feeding
     it}`` from the composed dataset config — best-effort (empty for streams the
@@ -1636,8 +1540,7 @@ def wind_speed_of(t: torch.Tensor, variables: list[str]) -> torch.Tensor | None:
     ``(B,C,T,H,W)`` whose channels are ``variables``.
 
     The single objective-agnostic funnel: a native ``wind_speed`` channel reads
-    straight through; a ``u10``/``v10`` pair reduces with ``|(u,v)|`` (the same recipe
-    as :func:`derived_ws_loss`'s ``_speed``); anything else returns ``None`` so the
+    straight through; a ``u10``/``v10`` pair reduces with ``|(u,v)|``; anything else returns ``None`` so the
     caller auto-noops. NOTHING downstream of this function knows which objective is
     in play — that is the point.
     """
@@ -1903,17 +1806,6 @@ def accum_wind_ensmean_strata(
 _LEAD_BUCKETS: tuple[tuple[int, int], ...] = ((1, 6), (7, 12), (13, 18), (19, 24), (25, 36), (37, 48))
 _LEAD_LABELS = tuple(f"L{a:02d}-{b:02d}" for a, b in _LEAD_BUCKETS)
 _LEAD_MIDS = tuple((a + b) / 2.0 for a, b in _LEAD_BUCKETS)
-
-
-def _lead_mid_bucket(lead: float) -> int | None:
-    """Bucket index when ``lead`` sits in the MIDDLE of one of ``_LEAD_BUCKETS`` (within
-    ±width/4 of the bucket midpoint), else None — the viz picks one representative sample
-    per bucket at ~mid-lead (e.g. L07-12 accepts leads 8..11)."""
-    for i, (a, b) in enumerate(_LEAD_BUCKETS):
-        mid, tol = (a + b) / 2.0, max((b - a + 1) / 4.0, 1.0)
-        if abs(float(lead) - mid) <= tol:
-            return i
-    return None
 
 
 def _scored_lead(batch: dict, metadata: dict) -> torch.Tensor | None:
@@ -3578,9 +3470,6 @@ def eval_sample_metrics(
                     ensemble_mean=ens_mean_phys[:, :, -1].float() if ens_mean_phys is not None else None,
                 ).items():
                     _add(k, num, cnt)
-        # (Primary-target image metrics — val/{psnr,ssim,ms_ssim,lpips} + per-var —
-        # removed: off-station the eval-space target IS the background, so
-        # these scored similarity to the smooth mean and rewarded blur.)
         # Per-variable ensemble CRPS (samples only): M extra draws, masked to the
         # station cells (sparse, so memory stays small even at 256²).
         if do_crps:
@@ -6617,37 +6506,6 @@ def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: tor
     return spec
 
 
-def thermo_prior_phys(
-    pres: torch.Tensor,
-    hrrr_raw: torch.Tensor,
-    var_names: list[str],
-    thermo_pred: dict,
-    *,
-    mode: str,
-    resid_name: str,
-    hrrr_name: str,
-) -> torch.Tensor | None:
-    """The thermo prior in physical K for the sample figure: ``pres`` is one sample's prior-only
-    residual ``(C_pred, T, h, w)`` in model z (compute_prior_residual), ``hrrr_raw`` the normalized
-    background ``(C, T, h', w')`` in ``var_names`` order, ``thermo_pred`` maps a thermo variable to
-    its channel in ``pres``. Returns ``(Ct, T, h, w)`` in ``var_names`` order (background +
-    sigma * residual, the wind panel's own inversion), or None without a thermo prior."""
-    from vernier.data.transforms import residual_to_absolute
-
-    tv = [v for v in var_names if v in thermo_pred]
-    if not tv:
-        return None
-    return residual_to_absolute(
-        torch.stack([pres[thermo_pred[v]] for v in tv], dim=0),
-        hrrr_raw[[var_names.index(v) for v in tv]],
-        mode=mode,
-        variables=tv,
-        dim=0,
-        resid_name=resid_name,
-        hrrr_name=hrrr_name,
-    )
-
-
 def compute_prior_residual(spec: dict, batch: dict, cond_streams: dict, *, apply_gain: bool = True) -> torch.Tensor:
     """The physics prior as a MODEL-z residual target ``(B, C_pred, T, H, W)``:
     wind channels carry the z-scored ``(prior − upsampled HRRR)``; t2m/td
@@ -6663,12 +6521,12 @@ def compute_prior_residual(spec: dict, batch: dict, cond_streams: dict, *, apply
         r = prior_residual_core(spec, batch, cond_streams, spec["cfg"])
         gain = float(spec.get("gain", 1.0)) if apply_gain else 1.0
         if gain != 1.0:
-            # the gain is the WIND-texture over-drive (CurlDivLoss reference knob) —
+            # the gain is the WIND-texture over-drive —
             # it must not inflate the thermo channels' calibrated amplitudes.
             r[:, list(spec["uv_idx"] or ())] *= gain
         tgain = float(spec.get("thermo_gain", 1.0)) if apply_gain else 1.0
         if tgain != 1.0:
-            # thermo over-drive (GradBandLoss reference knob). The thermo residual is
+            # thermo over-drive. The thermo residual is
             # (prior - interp)/sigma — zero-centered under the no-mean-subtraction
             # convention — so scaling the raw channel scales exactly the structure.
             for _var, ci in (spec.get("thermo_pred") or {}).items():
@@ -8289,7 +8147,7 @@ def run(cfg: DictConfig) -> None:
                             gen=_gen,
                         )
                         if _ss:
-                            # same means → n_pairs → finalize recipe as phys_sample_struct_payload
+                            # means, then n_pairs, then finalize
                             _sp = {k: (num / cnt if cnt else float("nan")) for k, (num, cnt) in _ss.items()}
                             for k, (_num, cnt) in _ss.items():
                                 if "/s_obs@" in k:
