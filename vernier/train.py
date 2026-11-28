@@ -143,8 +143,8 @@ except ImportError:
     pass
 
 # ---------------------------------------------------------------------------
-# Graceful preemption — Beaker sends SIGTERM (then SIGKILL after a short grace
-# period) before reclaiming a preemptible node. We flip a flag and let the loop
+# Graceful preemption — job schedulers send SIGTERM (then SIGKILL after a short
+# grace period) before reclaiming a preemptible node. We flip a flag and let the loop
 # checkpoint + exit cleanly at the next step boundary. This is a BEST-EFFORT
 # bonus on top of the frequent ephemeral checkpoints (which are the real safety
 # net, since a multi-GB save may not finish inside the grace window).
@@ -5875,8 +5875,8 @@ def _log_shm_budget(
         if node > 0.9 * total:
             msg += (
                 "  ⚠ OVER BUDGET — collate will fail. Lower trainer.prefetch_factor / "
-                "num_workers / val.num_workers / val.prefetch_factor, or raise the "
-                "gantry --shared-memory (SHM=)."
+                "num_workers / val.num_workers / val.prefetch_factor, or give the "
+                "job more shared memory (e.g. docker run --shm-size)."
             )
     except OSError:
         pass
@@ -7525,8 +7525,8 @@ def run(cfg: DictConfig) -> None:
 
     # --- run dir (rank 0 resolves + broadcasts the path) ---
     # load_dir → resume into that exact directory (full state).
-    # WWM_RUN_TS env var (set by launch script, preserved across Beaker
-    # retries) → deterministic timestamped dir.
+    # VERNIER_RUN_TS env var (set once per run, so a restarted job reuses it)
+    # → deterministic timestamped dir.
     # Neither → fresh timestamp → brand-new directory.
     run_prefix = cfg.run_name or cfg.get("wandb_name") or ""
     if is_main(rank):
@@ -7742,11 +7742,9 @@ def run(cfg: DictConfig) -> None:
             extra_meta_keys=_extra_meta_keys,
         )
         sampler: Any = None
-        # In-loop validation now runs FLOW-LOSS only (the cheap, live-weights
-        # training-objective tracker). The expensive sampled metrics + sample-image
-        # viz + best.pt live in the standalone validator (vernier.validate), launched as
-        # its own Beaker job. The eval loader is still the SAME fixed, index-addressed
-        # val set so the two jobs report identical-geometry metrics.
+        # The eval loader is the SAME fixed, index-addressed val set that the standalone
+        # validator (vernier.validate) reads, so in-loop validation and a later rescore
+        # report metrics on identical samples.
         if val_enabled(cfg) and (is_main(rank) or distribute_val):
             _eval_cfg = cast(DictConfig, OmegaConf.create(OmegaConf.to_container(cfg, resolve=False)))
             eval_loader = build_eval_loader(
@@ -8821,10 +8819,9 @@ def run(cfg: DictConfig) -> None:
         if wandb_run is not None:
             wandb_run.finish()
     ddp_cleanup(distributed)
-    # HARD EXIT (2026-08-27). Observed on the completed campaign runs: 7 of 8 ranks
-    # exited cleanly after final.pt + wandb finish, ONE rank hung in interpreter-exit
-    # teardown — torchrun waits on the straggler, the container's PID 1 waits on
-    # torchrun, and Beaker held the finished job's 8 GPUs for 20+ hours. Everything
+    # HARD EXIT. One rank can hang in interpreter-exit teardown after final.pt and
+    # wandb finish — torchrun then waits on the straggler, the container's PID 1 waits
+    # on torchrun, and the finished job keeps holding its GPUs for hours. Everything
     # durable is already flushed by this point (checkpoints saved, stats file closed,
     # wandb finished, process group destroyed), so interpreter teardown has nothing
     # left to do that we trust it to finish — flush and exit unconditionally.

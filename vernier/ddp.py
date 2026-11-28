@@ -153,12 +153,14 @@ LR_SCHEDULES: dict[str, Callable[..., float]] = {"cosine": cosine_with_warmup, "
 def resolve_run_dir(log_dir: str, run_name: str) -> Path:
     """``{log_dir}/{prefix}_{YYYYMMDD_HHMMSS}/`` — a timestamped run directory.
 
-    The timestamp comes from the ``WWM_RUN_TS`` environment variable when set
-    (the launch script writes it and Beaker preserves it across retries), or is
-    generated fresh for a brand-new local run.  ``run_name`` empty → ``"run"``.
+    The timestamp comes from the ``VERNIER_RUN_TS`` environment variable when set,
+    or is generated fresh.  Set the variable once per run (for example
+    ``VERNIER_RUN_TS=$(date -u +%Y%m%d_%H%M%S)``) so that a restarted job lands in
+    the same directory and resumes from its last checkpoint.  ``run_name`` empty →
+    ``"run"``.
     """
     prefix = run_name if run_name else "run"
-    ts = os.environ.get("WWM_RUN_TS") or datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    ts = os.environ.get("VERNIER_RUN_TS") or datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     path = Path(log_dir) / f"{prefix}_{ts}"
     path.mkdir(parents=True, exist_ok=True)
     return path
