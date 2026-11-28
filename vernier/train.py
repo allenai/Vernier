@@ -123,7 +123,7 @@ from vernier.sample import (  # forward_noised: re-exported (defined there so ve
     regress_predict,
     regression_inputs,
 )
-from vernier.temperature_targets import primary_scales
+from vernier.phys_head import primary_scales
 from vernier.wind_crps import (
     WindScoreSpec,
     build_wind_crps_spec,
@@ -323,9 +323,6 @@ def load_cfg(overrides: list[str] | None = None, config_name: str = "train") -> 
     # AFTER composition (a size preset cannot override model._target_ — the model
     # body composes after /model/size). Done here so every entry point (train,
     # validate-from-cfg, viz/stats tools) sees the same model.
-    from vernier.temperature_targets import apply_temperature_targets
-
-    apply_temperature_targets(cfg)
     _apply_token_streams_off(cfg)
     _apply_dataset_children_off(cfg)
     _apply_unet_size(cfg)
@@ -2227,8 +2224,7 @@ def eval_sample_metrics(
         nested_kwargs.update(max_batches=1, score_members=None, station_subset=None, mean_psd=None)
     raw_model.eval()
     g = torch.Generator(device=device).manual_seed(val_seed)  # fallback (dummy path, no idx)
-    multi_temp = ph_spec is not None and (ph_spec.get("temperature") or {}).get("mode") == "multi_xt"
-    recon_vars = ["u10", "v10", "t2m", "td"] if multi_temp else (var_names or ["t2m", "td", "u10", "v10"])
+    recon_vars = var_names or ["t2m", "td", "u10", "v10"]
     resid_like = target_mode == "residual"
     # exact_bg (val.exact_bg / hrrr_registered): the batch's `bg_lift` — the baseline the loader
     # ACTUALLY subtracted to form the residual target (physical, target grid) — replaces a second
@@ -2333,7 +2329,7 @@ def eval_sample_metrics(
     energy_derived_spec = (
         build_derived_loss_spec(
             energy_cfg,
-            recon_vars[:2] if multi_temp else recon_vars,
+            recon_vars,
             source_scales=primary_scales(ph_spec, energy_cfg) if ph_spec is not None else None,
         )
         if energy_cfg is not None and regression and model_ensemble_enabled(raw_model)
@@ -2817,41 +2813,6 @@ def eval_sample_metrics(
             _rp_sh = _rp * prior_spec["as_mean_chan"]
             for _mg in member_gens:
                 _mg[primary] = _mg[primary] + _rp_sh
-        if multi_temp:
-            # Join only AFTER inference and wind-mean add-back. Both architectures
-            # then share physical reconstruction, masks, CRPS, spread/skill and
-            # structural diagnostics, including the ensemble-mean product.
-            from vernier.temperature_targets import temperature_base, temperature_shift
-
-            for key in (primary, "xt_temp"):
-                if masks[key] is not None:
-                    masks[key] = masks[key].expand_as(targets[key])
-            temp_target = targets.pop("xt_temp")
-            temp_mask = masks.pop("xt_temp")
-            if masks[primary] is None and temp_mask is None:
-                joined_mask = None
-            else:
-                wind_mask = masks[primary]
-                joined_mask = torch.cat(
-                    [
-                        wind_mask if wind_mask is not None else torch.ones_like(x1, dtype=torch.bool),
-                        temp_mask if temp_mask is not None else torch.ones_like(temp_target, dtype=torch.bool),
-                    ],
-                    dim=1,
-                )
-            masks[primary] = joined_mask
-            targets[primary] = x1 = torch.cat([x1, temp_target], dim=1)
-            gen_fe = torch.cat([gen_fe, corr_m0.get("xt_temp", member_gens[0]["xt_temp"])], dim=1)
-            if gen_fe_mem is not None:
-                gen_fe_mem = torch.cat([gen_fe_mem, _members("xt_temp")], dim=2)
-                gen_fe_ens = gen_fe_mem.mean(0)
-            gen_fe_total = torch.cat([gen_fe_total, member_gens[0]["xt_temp"]], dim=1)
-            for mg in member_gens:
-                mg[primary] = torch.cat([mg[primary], mg.pop("xt_temp")], dim=1)
-            if _rp is not None:
-                # the temperature mean's own prior-only baseline: bicubic, or the thermo prior
-                _t_shift = temperature_shift(ph_spec, batch, cond_streams)
-                _rp = torch.cat([_rp, temperature_base(ph_spec, temp_target, _t_shift)], dim=1)
         if score_prior is not None:
             # Score the PHYSICS PRIOR (interp + prior, no model) as if it were the prediction,
             # so it gets every metric family the model gets (pointwise, struct, strata, dir).
@@ -2886,8 +2847,6 @@ def eval_sample_metrics(
         gens = member_gens[0]  # member 0 == the old single-sample draw (pointwise/image metrics unchanged)
         gen = gens[primary]
         hrrr = cond_streams.get(bg_stream)  # residual background (stations: "hrrr"; forecast: "forecast")
-        if multi_temp and hrrr is not None:
-            hrrr = torch.cat([hrrr, cond_streams["hrrr_temp"]], dim=1)
         hrrr = hrrr.float() if hrrr is not None else None
         if hrrr is not None and prior_spec is not None:
             # multi-hour coarse window: the background of the single-frame prediction is its reference frame
@@ -3728,9 +3687,9 @@ def eval_sample_metrics(
                 # remain comparable across regularization AND station-loss ablations
                 # (including fair-energy training; val/loss remains CRPS).
                 loss_num, loss_count = masked_fair_crps_sums(
-                    raw_members[:, :, :2] if multi_temp else raw_members,
-                    x1[:, :2].float() if multi_temp else x1.float(),
-                    mask[:, :2] if multi_temp else mask,
+                    raw_members,
+                    x1.float(),
+                    mask,
                     weights=(chan_w or {}).get(primary),
                 )
                 _add(
@@ -3742,17 +3701,15 @@ def eval_sample_metrics(
                 # Keep the primary-stream loss diagnostic on its training channels;
                 # temperature per-variable metrics below cover the joined product.
                 energy_inputs = (
-                    raw_members[:, :, :2] if multi_temp else raw_members,
-                    x1[:, :2].float() if multi_temp else x1.float(),
-                    mask[:, :2] if multi_temp else mask,
+                    raw_members,
+                    x1.float(),
+                    mask,
                     (chan_w or {}).get(primary),
                 )
                 if energy_derived_spec is not None and energy_derived_spec.joint:
                     # Always reconstruct ABSOLUTE physical derived quantities,
                     # independently of val.denormalize/de_residualize settings.
                     bg, bg_normalized = _bg(hrrr)
-                    if multi_temp and bg is not None:
-                        bg = bg[:, :2]
                     energy_inputs = joint_derived_prediction_inputs(
                         energy_cfg,
                         energy_derived_spec,
@@ -4058,9 +4015,6 @@ def render_val_samples(
     )
     from vernier.data.utils import _descent_to_geoslice, _render_sample, centered_extent, viz_footprint_m
 
-    multi_temp = ph_spec is not None and (ph_spec.get("temperature") or {}).get("mode") == "multi_xt"
-    if multi_temp:
-        var_names = ["u10", "v10", "t2m", "td"]
     resid_like = target_mode in ("residual", "mean_residual")
     # Frozen-μ flavor (mu_spec): the per-sample μ field (physical, cpu) — the display
     # de-residualization background; rebound per sample in the loop below.
@@ -4109,7 +4063,7 @@ def render_val_samples(
     xt_size = list(raw_model.input_configs[primary].size)  # [C, T, H, W]
     # The terrain-style extra panel: the second noise stream's child (multi-target,
     # truth + generated) or a "terrain" conditioning child (truth only).
-    extra_pair = next(((k, st) for k, st in stream.target_keys[1:] if st != "xt_temp"), None)
+    extra_pair = next(((k, st) for k, st in stream.target_keys[1:]), None)
     if extra_pair is None:
         extra_pair = next(((k, st) for k, st in stream.cond_keys if k == "terrain"), None)
 
@@ -4363,15 +4317,7 @@ def render_val_samples(
             gen_z_members = [member + _rp1[0].to(member.dtype) for member in gen_z_members]
             gen = gen_z_members[0]
         primary_channels = getattr(stream, "stream_channels", {}).get(primary)
-        if multi_temp:
-            if ph_out is not None:
-                temp_final = ph_out["finals"]["xt_temp"]
-                temp_members = list(temp_final[:, 0]) if temp_final.ndim == 6 else list(temp_final)
-            else:
-                temp_members = list(gens["xt_temp"])
-            gen_z_members = [torch.cat([w, t], dim=0) for w, t in zip(gen_z_members, temp_members, strict=True)]
-            gen = gen_z_members[0]
-        elif primary_channels is not None:
+        if primary_channels is not None:
             s = dict(s)
             for key in ("stations_x", "stations_mask"):
                 if key in s and s[key].shape[0] > 1:
@@ -4385,10 +4331,6 @@ def render_val_samples(
         from vernier.data.fm_loader import select_frames as _sel_frames
 
         hrrr_n_full = _sel_frames(cond[bg_stream][0].float().cpu(), int(xt_size[1]), stream.ref_frame)
-        if multi_temp:
-            hrrr_n_full = torch.cat(
-                [hrrr_n_full, _sel_frames(cond["hrrr_temp"][0].float().cpu(), int(xt_size[1]), stream.ref_frame)], dim=0
-            )
         hrrr_n = hrrr_n_full  # FM channels (uv: winds)
         hrrr_n_raw = hrrr_n  # raw forecast — the HRRR input row + sims-panel de-resid
         # Exact residual baseline (hrrr_registered, or a legacy run rescored with val.exact_bg): the
@@ -4596,8 +4538,7 @@ def render_val_samples(
                 if len(var_names) > 2:
                     # EVERY predicted channel in var_names order, so the inline 4-var figure's
                     # physics cell covers t2m/td too. A channel's physics mean is the lifted
-                    # background unless a thermo prior acts on it — the lapse prior in both the
-                    # extra-vars recipe (phys_mean_fc_4vars) and temperature_mean=prior — in
+                    # background unless a thermo prior acts on it (the lapse prior), in
                     # which case it is background + (prior − lifted background), the same
                     # shift the head adds to its mean.
                     _full = background_phys.clone()
@@ -6006,8 +5947,8 @@ def prior_extra_dataset_keys(cfg: DictConfig) -> tuple[str, ...]:
 
 def _hrrr_views(raw_model, n_vars: int) -> list[str] | None:
     """Names of the model streams that together carry the hrrr child's channels, in channel
-    order, when the ``hrrr`` input is only a channel view of it (``InputConfig.source_channels``,
-    phys_head.temperature_mode=multi_xt); None when ``hrrr`` carries them all."""
+    order, when the ``hrrr`` input is only a channel view of it (``InputConfig.source_channels``);
+    None when ``hrrr`` carries them all."""
     views = []
     for name, ic in raw_model.input_configs.items():
         if name == "hrrr" or getattr(ic, "source_stream", None) == "hrrr":
@@ -6056,8 +5997,6 @@ _PHYS_HEAD_KEYS: frozenset[str] = frozenset(
         "pins_solver",
         "solver_iters",
         "compile_solver",
-        "temperature_mode",
-        "temperature_mean",
         "terrain_stream",
         "aux_stream",
         "rough_stream",
@@ -6174,7 +6113,7 @@ def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: tor
     check_prior_cfg_keys(cfg)
     if cfg.get("target_mode", "absolute") != "residual":
         raise ValueError("phys.target=prior / prior.as_mean needs target_mode=residual")
-    if len(noise) != 1 and OmegaConf.select(cfg, "phys_head.temperature_mode") != "multi_xt":
+    if len(noise) != 1:
         raise ValueError(f"phys.target=prior requires a single noise stream; model has {noise}")
     primary = noise[0]
     pred_vars = (stream_vars.get(primary) or [])[: raw_model.input_configs[primary].size[0]]
@@ -6246,16 +6185,8 @@ def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: tor
     )
     thermo_gain = float(tp_cfg.get("gain", 1.0))
     thermo_pred = {v: pred_vars.index(v) for v in ("t2m", "td") if v in pred_vars}
-    # The variables the thermo prior COMPUTES. Ordinarily the primary's t2m/td channels. Under
-    # phys_head.temperature_mode the temperature mean is bicubic HRRR unless
-    # phys_head.temperature_mean=prior; multi_xt carries t2m/td on xt_temp, so there the prior
-    # computes them with no primary channel (thermo_pred stays empty).
-    if OmegaConf.select(cfg, "phys_head.temperature_mode"):
-        _tm_prior = str(OmegaConf.select(cfg, "phys_head.temperature_mean", default="bicubic")) == "prior"
-        thermo_prior_vars = ["t2m", "td"] if _tm_prior else []
-        thermo_pred = {v: i for v, i in thermo_pred.items() if v in thermo_prior_vars}
-    else:
-        thermo_prior_vars = sorted(thermo_pred)
+    # The variables the thermo prior COMPUTES: the primary's t2m/td channels.
+    thermo_prior_vars = sorted(thermo_pred)
     # ANY thermo term activates the thermo channels — not just the lapse gammas. Gating on
     # the gammas alone silently killed the coastal/land-cover terms in lapse-ablation configs
     # (gamma_t=0 + coast_t!=0 shipped the coastal child but never computed the term).
@@ -6578,8 +6509,7 @@ def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: tor
         "hybrid_wn": hybrid_wn,
         "hybrid_octaves": hybrid_octaves,
         "hrrr_uv": (hrrr_vars.index("u10"), hrrr_vars.index("v10")) if has_wind else None,
-        # model streams that are channel VIEWS of the hrrr child (multi_xt: hrrr = u10/v10,
-        # hrrr_temp = t2m/td), concatenated back into the child's channel order for the
+        # model streams that are channel VIEWS of the hrrr child, concatenated back into the child's channel order for the
         # physics; None when the hrrr stream carries every child channel itself
         "hrrr_views": _hrrr_views(raw_model, len(hrrr_vars)),
         "hrrr_mean": _t(hm),
@@ -6608,8 +6538,7 @@ def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: tor
         # per-var (mean, std) stats, and the ThermoPriorConfig (always present for callers
         # like calibrate_prior.py; consulted only when thermo_pred is non-empty).
         "thermo_pred": thermo_pred if thermo_active else {},
-        # every variable the thermo prior computes ([] when inactive) — thermo_pred's keys, plus
-        # multi_xt's xt_temp t2m/td, which have no primary channel
+        # every variable the thermo prior computes ([] when inactive) — thermo_pred's keys
         "thermo_prior_vars": list(thermo_prior_vars) if thermo_active else [],
         # Names of the predicted (primary-stream) channels, in channel order — the per-variable
         # loss telemetry (phys_head.per_var_loss_diag) labels its keys with these.
@@ -6673,11 +6602,6 @@ def build_prior_spec(cfg: DictConfig, raw_model, stream_vars, noise, device: tor
         "extra_meta_keys": extra_meta,
         "cfg": pcfg,
     }
-    if OmegaConf.select(cfg, "phys_head.temperature_mode") == "single_xt":
-        from vernier.temperature_targets import temperature_spec
-
-        temp_spec = temperature_spec(cfg)
-        spec["bicubic_temperature_bias"] = [-m / s for m, s in zip(temp_spec["mean"], temp_spec["std"])]
     if verbose:
         print(
             f"[prior] GPU-side physics target: uv_idx={spec['uv_idx']} dx={spec['dx']}m "
@@ -6751,11 +6675,6 @@ def compute_prior_residual(spec: dict, batch: dict, cond_streams: dict, *, apply
             # convention — so scaling the raw channel scales exactly the structure.
             for _var, ci in (spec.get("thermo_pred") or {}).items():
                 r[:, ci] *= tgain
-        if "bicubic_temperature_bias" in spec:
-            # temperature_mode single_xt: the encoded zero-correction baseline -mu/sigma on
-            # t2m/td, on top of the thermo prior's (prior - bicubic)/sigma under
-            # temperature_mean=prior (zero otherwise, so the bicubic mean is unchanged).
-            r[:, 2:4] += r.new_tensor(spec["bicubic_temperature_bias"]).view(1, 2, 1, 1, 1)
         j_hp = int(spec.get("hipass_bands", 0))
         if j_hp > 0 and spec.get("uv_idx") is not None:
             # PRIOR HIGH-PASS (prior.hipass_bands, configs/prior_terrain.yaml): subtract the
@@ -7271,7 +7190,7 @@ def prior_residual_core(spec: dict, batch: dict, cond_streams: dict, pcfg, tcfg=
         rstats = spec["thermo_resid_stats"]
         for var, (prior_f, bg_f) in thermo_prior_fields(spec, batch, pin, tcfg=tcfg).items():
             if var not in tp:
-                continue  # multi_xt: xt_temp's t2m/td have no primary channel
+                continue  # no primary channel for this variable
             _rm_v, rs_v = rstats[var]
             # NO mean subtraction: the target convention (obs - interp - mu)/sigma builds the
             # climatological bias mu INTO the label, so the prior's physical prediction is
@@ -8246,7 +8165,7 @@ def run(cfg: DictConfig) -> None:
             # global-count normalization a single rank's loss is W x its share, not a per-rank mean.
             # Logged losses are the mean over ranks (the step's global loss, and its components), in one
             # all_reduce. Raw, unweighted data losses per fine stream: keep the historical single-stream
-            # regression suppression, but expose both wind and temperature terms for multi_xt.
+            # regression suppression.
             _log_terms: dict[str, Any] = {"loss": loss}
             if not (regression and len(losses) == 1):
                 _log_terms.update({f"stream/{k}": v for k, v in losses.items()})

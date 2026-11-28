@@ -395,8 +395,8 @@ def _model_and_spec_4vars(size: str, thermo: bool = True):
 
 def test_phys_figure_4vars_inline_in_either_channel_order():
     """4-var recipes: ONE fields block — every cell is u10 | v10 | wind_speed | quiver, then
-    t2m | td on the right — laid out by NAME, so the extra-vars order [t2m, td, u10, v10] and
-    the temperature_mode order [u10, v10, t2m, td] render the same panels in the same places."""
+    t2m | td on the right — laid out by NAME, so the orders [t2m, td, u10, v10] and
+    [u10, v10, t2m, td] render the same panels in the same places."""
     pytest.importorskip("cartopy")
     import matplotlib
 

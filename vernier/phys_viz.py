@@ -13,7 +13,7 @@ Rows 2 and 3 have a single conceptual column. Every wind field also gets a quive
 so a "field cell" is three matplotlib columns wide: u10 | v10 | quiver. Conceptual
 boundaries are drawn as figure-coordinate rules with group headers and row labels.
 
-FOUR-VARIABLE recipes (``phys_head.temperature_mode`` and the extra-vars recipes such as
+FOUR-VARIABLE recipes (the extra-vars recipes such as
 phys_mean_fc_4vars) keep ONE block: every field cell is ``u10 | v10 | wind_speed | quiver``
 followed by the scalar channels (``t2m | td`` [| ``skin_t``]), channels looked up by NAME so
 either channel order renders identically. The RAPSD row gives each wind channel its own

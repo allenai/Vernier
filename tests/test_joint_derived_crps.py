@@ -10,7 +10,7 @@ from tests.test_derived_losses import config, example
 from vernier.data.derived import DERIVED_VARS, DerivedVar
 from vernier.derived_losses import build_derived_loss_spec, joint_derived_inputs
 from vernier.metrics import masked_fair_crps
-from vernier.temperature_targets import primary_scales
+from vernier.phys_head import primary_scales
 from vernier.train import _fgn_station_loss
 
 
@@ -52,8 +52,7 @@ def _route(cfg, x, y, mask, *, scale=2.0, bg=None, distributed=False):
     [
         (["t2m", "td", "u10", "v10"], None, (3, 5, 2.5, 2.5)),
         (["v10", "t2m", "u10", "td"], None, (2.5, 3, 2.5, 5)),
-        (["u10", "v10"], {"mode": "multi_xt", "std": (7, 9)}, (2.5, 2.5)),
-        (["u10", "v10", "t2m", "td"], {"mode": "single_xt", "std": (7, 9)}, (2.5, 2.5, 7, 9)),
+        (["u10", "v10"], None, (2.5, 2.5)),
     ],
 )
 def test_physics_source_scales_follow_output_order_and_codec(variables, temp, expected):
