@@ -826,8 +826,8 @@ def rescore_ensemble_paths(run_dir: Path, cfg: DictConfig, model, *, external: b
     C = len(paths)
     if str(cfg.get("objective", "fm")) != "regression" or not model_ensemble_enabled(model):
         raise ValueError(
-            f"val.rescore_ensemble with {C} checkpoints needs an FGN ensemble (FGNMSEncoder, objective=regression, "
-            f"fgn.deterministic=false): the checkpoints split its members. {type(model).__name__} with "
+            f"val.rescore_ensemble with {C} checkpoints needs an FGN ensemble (FGNMSEncoder, objective=regression): "
+            f"the checkpoints split its members. {type(model).__name__} with "
             f"objective={cfg.get('objective', 'fm')} has no member ensemble to split; rescore the checkpoints one "
             "by one (val.rescore) and average offline instead."
         )

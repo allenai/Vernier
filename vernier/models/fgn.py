@@ -12,7 +12,7 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 
-from .ms_encoder import MSEncoder, MSEncoderState, check_fixed_options
+from .ms_encoder import MSEncoder, MSEncoderState
 from .member_dropout import MemberContext
 
 
@@ -42,19 +42,6 @@ class FGNAdaLNModulation(nn.Module):
         if condition.ndim not in (2, 3):
             raise ValueError(f"FGN AdaLN condition must have shape (B,D) or (B,N,D), got {tuple(condition.shape)}")
         return self.linear(F.silu(condition)).chunk(6, dim=-1)
-
-
-# ``fgn`` options with a single supported value (None: accepted, no effect); see check_fixed_options.
-_FIXED_FGN_OPTIONS: dict[str, tuple | None] = {
-    "deterministic": (False,),
-    "pert": ("backbone",),
-    "branch_depth": (None,),
-    "injection": ("spatial_adaln",),
-    "surface_norm": (None,),
-    "target_inputs": (["xt"],),
-    "global_adaln_inputs": ([], None),
-    "surface_inputs": None,
-}
 
 
 class FGNMSEncoder(MSEncoder):
@@ -87,13 +74,13 @@ class FGNMSEncoder(MSEncoder):
         rank = int(fgn.pop("rank", 32))
         mode = str(fgn.pop("mode", "spatial"))
         surface_source = fgn.pop("surface_source", None)
-        pyramid = fgn.pop("pyramid", None)
         noise = fgn.pop("noise_enabled", None)
         if noise is not None and not isinstance(noise, bool):
             raise ValueError(f"fgn.noise_enabled must be true, false or null, got {noise!r}")
-        check_fixed_options("fgn", fgn, _FIXED_FGN_OPTIONS)
-        if pyramid is not None and bool(pyramid.get("enabled", False)):
-            raise ValueError("fgn.pyramid.enabled=true is not supported")
+        if fgn:
+            raise ValueError(
+                f"fgn: unknown options {sorted(fgn)} (known: dropout, mode, noise_enabled, rank, surface_source)"
+            )
         self.configure_dropout(dropout)
         if self.dropout_config.p > 0 and float(kwargs.get("attn_drop", 0.0)) != 0:
             raise ValueError("Member dropout requires attn_drop=0 so all masks follow its policy")

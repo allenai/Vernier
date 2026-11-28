@@ -7,17 +7,12 @@ num_blocks: 8
 num_heads: 16
 bottleneck_dim: null
 model:
-  pos_embed_type: rope_phys2d_1d
-  attention_type: joint_space_time
   rope_norm: primary
   rope_calibration: fixed
   rope_theta: 10000.0
   rope_temporal_anchor: centre
   rope_static_temporal: centre
   _target_: vernier.models.fgn.FGNMSEncoder
-  conditionals_attention: joint
-  qk_norm: false
-  qk_norm_type: null
   inputs:
     xt:
       _target_: vernier.models.ms_encoder.InputConfig
@@ -114,7 +109,6 @@ model:
   outputs:
   - stream_idx: 0
     out_channels: ${output_channels}
-  alibi_time_to_space: 36.0
   num_blocks: ${num_blocks}
   num_heads: ${num_heads}
   bottleneck_dim: ${bottleneck_dim}
@@ -136,23 +130,12 @@ model:
       dim: 64
       keys: lead_hour
     dim: ${backbone_dim}
-  fuse_terrain_aef: false
   fgn:
-    deterministic: ${fgn.deterministic}
     noise_enabled: ${fgn.noise_enabled}
     dropout: ${fgn.dropout}
-    pert: ${fgn.pert}
-    branch_depth: ${fgn.branch_depth}
     mode: ${fgn.mode}
-    surface_norm: ${fgn.surface_norm}
-    injection: ${fgn.injection}
-    target_inputs: ${fgn.target_inputs}
-    global_adaln_inputs: ${fgn.global_adaln_inputs}
     rank: ${fgn.rank}
-    pyramid: ${oc.select:fgn.pyramid,null}
-    surface_inputs: ${fgn.surface_inputs}
     surface_source: ${oc.select:fgn.surface_source,null}
-  pixel_decoder: null
   conv_decoder:
     hidden: 128
     skip_inputs:
@@ -162,16 +145,6 @@ model:
     skip_mode: film
     head: covariate
     k: 8
-    coarse: token
-    smooth_px: 0
-    prior_gain: false
-    static_bands: 1
-    psi_prior_bands: true
-    token_proj: false
-    token_context: false
-    phi_split: true
-    psi_use_static: false
-    psi_band_sigmas: []
   input_dropout:
     aef: 0.3
 output_channels: 4
@@ -505,9 +478,6 @@ train_stream_seed: null
 run_name: ''
 load_dir: null
 init_weights: null
-init_weights_allow_pixel_final_modulation: false
-init_weights_attach_pixel_decoder: false
-init_weights_allow_surface_source_swap: false
 mu_ckpt: null
 wandb_name: null
 log_dir: ${oc.env:VERNIER_RUNS,runs}
@@ -682,20 +652,9 @@ dataset_children_off:
 init_weights_allow_plain_ms_encoder: true
 fgn:
   enabled: true
-  deterministic: false
   noise_enabled: true
   forecast_oneshot: true
-  pert: backbone
-  branch_depth: null
   mode: fgn
-  surface_norm: null
-  injection: spatial_adaln
-  target_inputs:
-  - xt
-  global_adaln_inputs: []
-  surface_inputs:
-  - terrain
-  - aef
   surface_source: null
   rank: 64
   num_train_ensemble_members: 2
@@ -723,19 +682,6 @@ fgn:
       wind_speed: 1.6
   energy_normalization: sqrt_count
   divcurl: mean
-  pyramid:
-    enabled: false
-    kind: bicubic
-    levels:
-    - 1
-    - 2
-    - 4
-    - 8
-    - 16
-    reference_grid:
-    - 18
-    - 18
-    mixing: static
   dropout:
     p: 0.1
     train: shared
@@ -745,4 +691,3 @@ fgn:
     - aef
     - terrain
     blocks: all
-init_weights_allow_drop_pyramid: false

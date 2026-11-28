@@ -33,8 +33,10 @@ def apply_temperature_targets(cfg):
         raise ValueError("Temperature means require residual_mode=bicubic")
     if OmegaConf.select(cfg, "flex_joint.enabled", default=False):
         raise ValueError("Temperature targets are not yet supported by the separate FlexJoint corrector")
-    if mode == "multi_xt" and (OmegaConf.select(cfg, "model.pixel_decoder") or cfg.get("unet")):
-        raise ValueError("multi_xt requires regular MSEncoder decoding (no PixelDiT)")
+    if mode == "multi_xt" and cfg.get("unet"):
+        raise ValueError("multi_xt requires regular MSEncoder decoding")
+    if mode == "multi_xt" and OmegaConf.select(cfg, "fgn.enabled", default=False):
+        raise ValueError("multi_xt is not supported with fgn: the ensemble model has one xt output stream")
     with open_dict(cfg):
         cfg.dataset.datasets.stations.variables = VARIABLES
         cfg.dataset.datasets.hrrr.data_vars.lr = VARIABLES
@@ -64,10 +66,6 @@ def apply_temperature_targets(cfg):
                 cfg.model.streams.append(f"{node_name}_temp")
             temp_node = next(k for k, v in cfg.model.nodes.items() if "xt_temp" in v.get("inputs", []))
             cfg.model.outputs.append({"stream_idx": list(cfg.model.streams).index(temp_node), "out_channels": 2})
-        if mode == "multi_xt" and OmegaConf.select(cfg, "fgn.enabled", default=False):
-            cfg.fgn.target_inputs = ["xt", "xt_temp"]
-            # Also adapt resolved configs/checkpoints lacking the interpolation.
-            cfg.model.fgn.target_inputs = ["xt", "xt_temp"]
 
 
 def temperature_spec(cfg):

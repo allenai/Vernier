@@ -47,7 +47,7 @@ def setup(mode, kind="fgn", solver="mass", overrides=()):
         "model.zero_init_output=false",
     ]
     if kind == "fgn":
-        args += ["fgn.injection=spatial_adaln", "fgn.surface_inputs=[terrain]", "fgn.divcurl=mean"]
+        args += ["fgn.divcurl=mean"]
     if kind == "fm":
         args += ["objective=fm"]
     if kind == "pixel":

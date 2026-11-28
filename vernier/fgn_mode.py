@@ -4,11 +4,11 @@ from omegaconf import DictConfig, OmegaConf
 
 
 def noise_enabled(fgn) -> bool:
-    """``fgn.noise_enabled``; missing/null means on unless ``fgn.deterministic``."""
+    """``fgn.noise_enabled``; missing/null means on."""
     value = fgn.get("noise_enabled")
     if value is not None and not isinstance(value, bool):
         raise ValueError("fgn.noise_enabled must be true, false or null")
-    return not bool(fgn.get("deterministic", False)) if value is None else value
+    return True if value is None else value
 
 
 def model_ensemble_enabled(model) -> bool:
@@ -48,9 +48,7 @@ def training_dropout_context(model, indices, seed: int, members: int, device):
 
 
 def ensemble_enabled(cfg: DictConfig) -> bool:
-    return bool(OmegaConf.select(cfg, "fgn.enabled", default=False)) and not bool(
-        OmegaConf.select(cfg, "fgn.deterministic", default=False)
-    )
+    return bool(OmegaConf.select(cfg, "fgn.enabled", default=False))
 
 
 def single_forward(cfg: DictConfig) -> bool:

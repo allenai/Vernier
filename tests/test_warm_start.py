@@ -113,9 +113,6 @@ def test_transfer_refuses_a_different_architecture_or_recipe_and_leaves_the_mode
     missing = _checkpoint(det)
     missing["model"].pop(next(k for k in missing["model"] if k.startswith("blocks.0.attn")))
     refused(missing, "keys/shapes differ")
-    swap = copy.deepcopy(cfg)
-    swap.init_weights_allow_surface_source_swap = True
-    refused(_checkpoint(det), "not supported", cfg=swap)
 
 
 def test_multi_hour_window_starts_from_a_single_frame_checkpoint_with_a_fresh_frame_embedder():

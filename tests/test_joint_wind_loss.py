@@ -220,7 +220,6 @@ def test_ddp_count_pooling_matches_full_batch_with_empty_or_uneven_rank(monkeypa
     "path,value,match",
     [
         ("fgn.enabled", False, "probabilistic FGN"),
-        ("fgn.deterministic", True, "probabilistic FGN"),
         ("fgn.num_train_ensemble_members", 1, "K>=2"),
         ("fgn.station_loss", "fair_energy", "station_loss=fair_crps"),
         ("derived.enabled", True, "duplicate supervision"),
