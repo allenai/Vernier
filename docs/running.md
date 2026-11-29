@@ -3,9 +3,11 @@
 Vernier is plain PyTorch with `torchrun` for multi-GPU training. It needs NVIDIA GPUs, the data release on a local
 or network file system, and nothing else: no job scheduler is assumed.
 
-**What has been tested.** Training, validation and rescoring ran on 2 and 8 NVIDIA A100 80 GB GPUs with Python 3.12
-and the environment below. Other GPU types, smaller memory sizes and the fp32 path are described here but have not
-been run yet.
+**What has been tested.** Training, validation and rescoring ran on 2 and 8 NVIDIA A100 80 GB GPUs and on 2 NVIDIA
+H100 80 GB GPUs, with Python 3.12 and the environment below. The H100 check started from a fresh copy of the
+repository in a clean shell on a machine whose own Python was 3.10: `uv sync`, then the commands of this page
+(Vernier-Det and Vernier-Prob for 100 steps on 2 GPUs, rescoring both, a run stopped with `SIGTERM` and resumed, one
+GPU, and fp32). GPUs with less than 80 GB have not been run.
 
 ## Environment
 
@@ -55,7 +57,11 @@ bf16 autocast and `torch.compile`.
 
 - **Fewer or smaller GPUs:** lower `batch_size` (samples per GPU). The learning rate follows the global batch size
   (`optim.lr_scaling: sqrt`). A run with another global batch size is a different training run from the paper's.
-- **No bf16 or no compile:** `trainer.amp=false trainer.compile=false`.
+- **No bf16 or no compile:** `trainer.amp=false trainer.compile=false`. fp32 needs more memory: Vernier-Det with 280
+  samples does not fit in 80 GB, 140 do.
+- **Memory used with bf16:** about 58 GB per GPU for Vernier-Det (280 samples) and 64 GB for Vernier-Prob (140).
+- **Data loading:** the training log prints `data_wait`, the time a step waited for data. When it is a large part of
+  the step time, raise `trainer.num_workers` (workers per GPU; 4 for Vernier-Det).
 
 ### Resuming
 
@@ -76,7 +82,11 @@ restart of the job: the job id under Slurm, a fixed value in the pod spec on Kub
 ### Preemption
 
 On `SIGTERM` or `SIGINT` the trainer finishes the current step, writes a checkpoint and exits. Periodic checkpoints
-(`trainer.save_every`) are the safety net when the grace period is too short for the save.
+(`trainer.save_every`) are the safety net when the grace period is too short for the save. Under `torchrun` the
+launcher reports the signal, so the job's exit status is not 0 although the checkpoint was written.
+
+If a run fails, for example when the GPU runs out of memory, the trainer prints the error, stops its data loader
+workers and exits with status 1, so the job ends and frees its GPUs.
 
 ### Shared memory
 
