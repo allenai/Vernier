@@ -5,14 +5,14 @@ from typing import Any
 import pytest
 import torch
 
-import vernier.train as train
+import vernier.eval_metrics as eval_metrics
 from tests.test_derived_metrics import VARS, fields
 from tests.test_ensemble_score_metrics import _forecast_fixture
 from vernier.derived_metrics import derived_metric_sums
 
 
 def _finish(raw, cond_tag="fc"):
-    return train._combine_val_metrics({}, 0, raw, 0, False, cond_tag=cond_tag)
+    return eval_metrics._combine_val_metrics({}, 0, raw, 0, False, cond_tag=cond_tag)
 
 
 @pytest.mark.parametrize("kind", ["fgn", "fm"])
@@ -35,7 +35,7 @@ def test_forecast_mean_skill_matches_masked_reference_and_unequal_batch_pooling(
         target_abs_stats_name="hrrr_an",
         bg_stats_name="hrrr_an",
     )
-    raw = train.eval_sample_metrics(model, [batch], "cpu", **kwargs)
+    raw = eval_metrics.eval_sample_metrics(model, [batch], "cpu", **kwargs)
     assert len(calls) == 1
     out = _finish(raw)
     mean, obs, ref, valid = batch["members"].mean(0), batch["target"], batch["bg"], batch["mask"]
@@ -53,7 +53,7 @@ def test_forecast_mean_skill_matches_masked_reference_and_unequal_batch_pooling(
         {key: value[:, sl] if key == "members" else value[sl] for key, value in batch.items()}
         for sl in (slice(0, 1), slice(1, None))
     ]
-    split = _finish(train.eval_sample_metrics(model, batches, "cpu", **kwargs))
+    split = _finish(eval_metrics.eval_sample_metrics(model, batches, "cpu", **kwargs))
     for key in out:
         if key.startswith("val_ens_mean/") and key.endswith("/skill/fc"):
             assert split[key] == pytest.approx(out[key], abs=1e-6)
@@ -128,7 +128,7 @@ def test_ensemble_mean_bias_is_signed_and_count_pooled(monkeypatch, sign):
         target_abs_stats_name="hrrr_an",
         bg_stats_name="hrrr_an",
     )
-    out = _finish(train.eval_sample_metrics(model, [batch], "cpu", **kwargs))
+    out = _finish(eval_metrics.eval_sample_metrics(model, [batch], "cpu", **kwargs))
     for vn in variables:
         assert out[f"val_ens_mean/{vn}/bias"] == pytest.approx(sign * out[f"val_ens_mean/{vn}/mae"], rel=1e-5)
         assert sign * out[f"val_ens_mean/{vn}/bias"] > 0
@@ -136,6 +136,6 @@ def test_ensemble_mean_bias_is_signed_and_count_pooled(monkeypatch, sign):
         {key: value[:, sl] if key == "members" else value[sl] for key, value in batch.items()}
         for sl in (slice(0, 1), slice(1, None))
     ]
-    split = _finish(train.eval_sample_metrics(model, batches, "cpu", **kwargs))
+    split = _finish(eval_metrics.eval_sample_metrics(model, batches, "cpu", **kwargs))
     for vn in variables:
         assert split[f"val_ens_mean/{vn}/bias"] == pytest.approx(out[f"val_ens_mean/{vn}/bias"], rel=1e-6)

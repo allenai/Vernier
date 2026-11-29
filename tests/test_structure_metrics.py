@@ -28,7 +28,7 @@ def _fields(u: list[float], v: list[float]) -> torch.Tensor:
 
 
 def _pool(sums: dict[str, tuple[float, float]]) -> dict[str, float]:
-    """Mirror vernier.train._combine_val_metrics: sums -> pooled means, surface n_pairs
+    """Mirror vernier.eval_metrics._combine_val_metrics: sums -> pooled means, surface n_pairs
     from the s_obs count, then finalize into curve inputs + headline scalars."""
     out = {k: num / cnt for k, (num, cnt) in sums.items() if cnt > 0}
     for k, (_num, cnt) in sums.items():
@@ -83,7 +83,7 @@ def test_finalize_supports_ensemble_mean_namespace() -> None:
         gen=obs.clone(),
     )
     renamed = {k.replace("val/struct/", "val_ens_mean/struct/"): v for k, v in sums.items()}
-    from vernier.train import _combine_val_metrics
+    from vernier.eval_metrics import _combine_val_metrics
 
     out = _combine_val_metrics(
         {},

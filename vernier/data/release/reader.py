@@ -199,7 +199,8 @@ def build_stream(
     from hydra.utils import instantiate
 
     from vernier.data.fm_loader import build_sample_stream
-    from vernier.train import eval_stream_kwargs, prior_extra_dataset_keys, prior_extra_meta_keys, train_stream_kwargs
+    from vernier.train import eval_stream_kwargs, train_stream_kwargs
+    from vernier.prior_spec import prior_extra_dataset_keys, prior_extra_meta_keys
 
     cfg = cast(DictConfig, OmegaConf.create(OmegaConf.to_container(cfg, resolve=False)))
     OmegaConf.register_new_resolver("len", len, replace=True)

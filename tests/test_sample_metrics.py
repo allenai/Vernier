@@ -55,7 +55,7 @@ def _one_batch(model, bs: int = 2, seed: int = 0):
 
 def test_split_batches_even_fixed_total():
     """Per-rank batch split conserves the total and spreads the remainder."""
-    from vernier.train import _split_batches
+    from vernier.eval_metrics import _split_batches
 
     assert [_split_batches(8, r, 8) for r in range(8)] == [1] * 8
     assert [_split_batches(4, r, 8) for r in range(8)] == [1, 1, 1, 1, 0, 0, 0, 0]
@@ -67,7 +67,7 @@ def test_split_batches_even_fixed_total():
 def test_combine_val_metrics_pools_and_derives_skill():
     """Local combine: pooled mse/mae/bias/crps = Σnum/Σcount, image metrics pass
     through, and skill (overall + per-var) is derived from the POOLED MSEs."""
-    from vernier.train import _combine_val_metrics
+    from vernier.eval_metrics import _combine_val_metrics
 
     sample = {
         "sums": {
@@ -104,7 +104,7 @@ def test_combine_val_metrics_pools_and_derives_skill():
 
 def test_combine_val_metrics_empty_sample_is_flow_only():
     """No-sampling pass: just the flow dict, no skill."""
-    from vernier.train import _combine_val_metrics
+    from vernier.eval_metrics import _combine_val_metrics
 
     out = _combine_val_metrics({"train/flow_loss": 1.5}, 8, {}, 0, distribute=False)
     assert out == {"train/flow_loss": 1.5}
@@ -132,7 +132,7 @@ def test_masked_error_sums_requires_channel_aligned_mask():
 
 
 def test_flow_loss_from_stats_sums_per_stream_losses():
-    from vernier.train import _flow_loss_from_stats
+    from vernier.eval_metrics import _flow_loss_from_stats
 
     loss, count = _flow_loss_from_stats(
         {
@@ -536,7 +536,7 @@ def test_combine_derives_phase_amplitude_split():
     """Pooled Taylor moments (_pm1/_pm2/_rm1/_rm2/_pr) -> <base>/std_ratio + /corr for
     both the station phys group and the banded sims groups; aux keys are consumed.
     Case: prediction = 2·reference exactly -> corr 1, std_ratio 2."""
-    from vernier.train import _combine_val_metrics
+    from vernier.eval_metrics import _combine_val_metrics
 
     r = torch.randn(1000, generator=torch.Generator().manual_seed(7))
     p = 2.0 * r
@@ -585,7 +585,7 @@ def test_combine_emits_pooled_bias_for_station_phys_groups():
     """<base>/bias = mean(prediction) - mean(observation) over the same cells, for val/<var>/phys and
     val_hrrr/<var>/phys (and any other station /phys moment group, e.g. an ensemble's val_ens_mean/<var>/phys), not the
     banded sims groups; an existing bias key is kept."""
-    from vernier.train import _combine_val_metrics
+    from vernier.eval_metrics import _combine_val_metrics
 
     g = torch.Generator().manual_seed(3)
     r = 280.0 + torch.randn(500, generator=g)
@@ -629,7 +629,7 @@ def test_fineband_energy_separates_noise_from_smooth():
 
 
 def test_combine_derives_spread_skill_and_bullseye():
-    from vernier.train import _combine_val_metrics
+    from vernier.eval_metrics import _combine_val_metrics
 
     # Pooled accumulators: mean ens_var = 4 (spread 2), mean ensmean_se = 4 (ens_rmse 2),
     # E = 8 members -> spread_skill = 2*sqrt(1+1/8)/2. Bullseye: stn mean 2 / bg mean 0.5 = 4.
@@ -664,7 +664,7 @@ def test_spread_skill_reliable_ensemble_near_one():
     # End-to-end statistical check of the ACCUMULATION formulas: y = mu + eps, members =
     # mu + eps_m with the same sigma -> a perfectly reliable ensemble. The pooled
     # spread*sqrt(1+1/E)/ens_rmse ratio must land near 1 (and the uncorrected one below it).
-    from vernier.train import _combine_val_metrics
+    from vernier.eval_metrics import _combine_val_metrics
 
     torch.manual_seed(1)
     e_members, n_cells, sigma = 8, 20000, 1.5
@@ -684,7 +684,7 @@ def test_spread_skill_reliable_ensemble_near_one():
 
 def test_combine_derives_ensemble_mean_and_full_field_fineband_metrics():
     """Only the ensemble-mean product logs ratios; raw member energy is retained."""
-    from vernier.train import _combine_val_metrics
+    from vernier.eval_metrics import _combine_val_metrics
 
     n = 10.0
     sums = {
@@ -727,7 +727,7 @@ def test_combine_derives_ensemble_mean_and_full_field_fineband_metrics():
 
 
 def test_deterministic_fineband_ratio_pools_energies_before_division():
-    from vernier.train import _combine_val_metrics
+    from vernier.eval_metrics import _combine_val_metrics
 
     # Two differently sized batches have energy ratios 4 and 1. Pooling energies
     # gives (4*2 + 9*3)/(1*2 + 9*3), not the unweighted mean ratio 2.5.
@@ -776,7 +776,7 @@ def test_accum_station_exposure_union_and_sum():
     """Two batches with an OVERLAPPING sid: `unique` counts the UNION of distinct
     stations ever seen, `hours` SUMS each batch's `mask.any(dim=1).sum()` — double-
     counting the revisit (exposure, not coverage), by design."""
-    from vernier.train import _accum_station_exposure
+    from vernier.eval_metrics import _accum_station_exposure
 
     n_kept = 5
     compact = torch.arange(n_kept, dtype=torch.int64)  # identity map (raw idx == rank)
@@ -802,7 +802,7 @@ def test_accum_station_exposure_union_and_sum():
 def test_accum_station_exposure_noop_without_sid_or_mask():
     """Absent `stations_sid` (e.g. sparse mode) or a `None` mask (dummy path) — no-op,
     never a crash."""
-    from vernier.train import _accum_station_exposure
+    from vernier.eval_metrics import _accum_station_exposure
 
     compact = torch.arange(3, dtype=torch.int64)
     seen = torch.zeros(3, dtype=torch.bool)
@@ -816,7 +816,7 @@ def test_combine_val_metrics_stations_emit_gate():
     """`_combine_val_metrics(..., emit_stations=...)`: on, derives `val/stations/
     {unique,hours}` from the pooled bitmap/hours; off, the keys are absent entirely
     (the `_sample_validation` once-per-process latch flips this)."""
-    from vernier.train import _combine_val_metrics
+    from vernier.eval_metrics import _combine_val_metrics
 
     sample = {
         "sums": {},

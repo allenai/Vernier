@@ -7,7 +7,7 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
-import vernier.train as train
+import vernier.eval_metrics as eval_metrics
 from tests.test_ensemble_score_metrics import _forecast_fixture
 from vernier.data.transforms import residual_to_absolute
 from vernier.twae import RESCORE_TWAE, twae_from_cfg, twae_sums, validate_twae
@@ -18,7 +18,7 @@ def _scalar(values):
 
 
 def _finish(raw):
-    return train._combine_val_metrics(
+    return eval_metrics._combine_val_metrics(
         {}, 0, {"sums": {k: n for k, (n, _) in raw.items()}, "counts": {k: c for k, (_, c) in raw.items()}}, 0, False
     )
 
@@ -110,8 +110,8 @@ def test_real_metric_funnel_uses_absolute_wind_and_preserves_old_metrics(monkeyp
     model, batch, _ = _forecast_fixture(monkeypatch, 1, kind="det")
     kwargs: dict[str, Any] = dict(nfe=1, var_names=["u10", "v10"], regression=True, target_mode="residual")
     spec = validate_twae({"wind_speed": {"ge": [1.6, 8], "bins": [1.6, 8]}})
-    baseline = train.eval_sample_metrics(model, [batch], "cpu", **kwargs)
-    actual = train.eval_sample_metrics(model, [batch], "cpu", twae_thresholds=spec, **kwargs)
+    baseline = eval_metrics.eval_sample_metrics(model, [batch], "cpu", **kwargs)
+    actual = eval_metrics.eval_sample_metrics(model, [batch], "cpu", twae_thresholds=spec, **kwargs)
     for field in ("sums", "counts"):
         for key, value in baseline[field].items():
             assert actual[field][key] == value
@@ -136,9 +136,9 @@ def test_real_metric_funnel_uses_absolute_wind_and_preserves_old_metrics(monkeyp
         {key: (value[:, sl] if key == "members" else value[sl]) for key, value in batch.items()}
         for sl in (slice(0, 1), slice(1, None))
     ]
-    split = train.eval_sample_metrics(model, batches, "cpu", twae_thresholds=spec, **kwargs)
-    full = train._combine_val_metrics({}, 0, actual, 0, False)
-    result = train._combine_val_metrics({}, 0, split, 0, False)
+    split = eval_metrics.eval_sample_metrics(model, batches, "cpu", twae_thresholds=spec, **kwargs)
+    full = eval_metrics._combine_val_metrics({}, 0, actual, 0, False)
+    result = eval_metrics._combine_val_metrics({}, 0, split, 0, False)
     for key in full:
         if "twae_" in key or "frac_obs_" in key or "obs_count_" in key:
             assert result[key] == pytest.approx(full[key])

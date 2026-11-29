@@ -189,7 +189,7 @@ def test_interval_bins_partition_the_crps_and_the_mae():
         0
     ] == "bin23p9_hi"
     assert len(twcrps_bins(spec["t2m"])) == 11 and len(twcrps_bins(spec["wind_speed"])) == 9  # the det strata ladders
-    from vernier.train import _T2M_EDGES_C, _TD_EDGES_C, _WS_EDGES
+    from vernier.eval_metrics import _T2M_EDGES_C, _TD_EDGES_C, _WS_EDGES
 
     for name, edges in (("wind_speed", _WS_EDGES), ("t2m", _T2M_EDGES_C), ("td", _TD_EDGES_C)):
         assert spec[name]["bins"] == tuple(edges[1:-1])  # same buckets as the det's val_wind / val_thermo strata
@@ -313,7 +313,7 @@ def test_a_twcrps_override_replaces_the_saved_list(tmp_path):
 
 
 def test_strata_crps_and_hrrr_error_per_bucket():
-    from vernier.train import accum_strata_crps
+    from vernier.eval_metrics import accum_strata_crps
 
     g = torch.Generator().manual_seed(9)
     y = torch.rand(300, generator=g) * 12.0
@@ -352,7 +352,7 @@ def test_strata_crps_and_hrrr_error_per_bucket():
 def test_strata_ens_mean_is_the_det_twin():
     """ens_mean=True scores the member mean as a point forecast under <base>/ens_mean/phys/{bias,mae}/<label> (the
     det's <base>/phys/* keys); crps=False writes only those (the lead ladder)."""
-    from vernier.train import accum_strata_crps
+    from vernier.eval_metrics import accum_strata_crps
 
     g = torch.Generator().manual_seed(11)
     y = torch.rand(400, generator=g) * 30.0 - 10.0
@@ -382,7 +382,7 @@ def test_strata_ens_mean_is_the_det_twin():
 def test_strata_ssr_pools_spread_skill_sums():
     """ssr=True pools the member variance (ddof 1), the ensemble-mean squared error and K per stratum, the sums
     _combine_val_metrics turns into <base>/{spread,ens_rmse,spread_skill}/<label>."""
-    from vernier.train import accum_strata_crps
+    from vernier.eval_metrics import accum_strata_crps
 
     g = torch.Generator().manual_seed(5)
     y = torch.rand(300, generator=g) * 30.0 - 10.0

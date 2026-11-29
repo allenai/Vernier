@@ -68,7 +68,7 @@ def test_no_strata_leaves_the_output_unchanged():
 
 
 def test_combine_keeps_headline_struct_per_stratum_and_drops_band_keys():
-    from vernier.train import _combine_val_metrics
+    from vernier.eval_metrics import _combine_val_metrics
 
     obs, gen, mask = _setup(2)
     ids = (torch.arange(obs.shape[-1]).view(1, 1, 1, 1, -1).expand(obs.shape[0], 1, *obs.shape[2:]) // 16).long()

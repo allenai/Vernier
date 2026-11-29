@@ -106,7 +106,7 @@ def _glue_spec(frame: str | None):
     from omegaconf import OmegaConf
 
     from tests.physics.test_prior_train_glue import _cfg, _StubModel
-    from vernier.train import build_prior_spec
+    from vernier.prior_spec import build_prior_spec
 
     cfg = _cfg()
     cfg.prior = OmegaConf.create({"proj3d_layers": 6, "proj3d_iters": 200, "proj3d_tol": 1e-6, "H0": 1500.0})
@@ -116,7 +116,7 @@ def _glue_spec(frame: str | None):
 
 
 def test_prior_residual_core_earth_frame_is_equivariant():
-    from vernier.train import prior_residual_core
+    from vernier.prior_spec import prior_residual_core
 
     spec_g, spec_e = _glue_spec(None), _glue_spec("earth")
     assert spec_g["wind_frame"] == "grid" and spec_e["wind_frame"] == "earth"  # absent key -> grid

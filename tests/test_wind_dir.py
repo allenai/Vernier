@@ -10,7 +10,7 @@ import math
 
 import torch
 
-from vernier.train import (
+from vernier.eval_metrics import (
     _WS_LABELS,
     _combine_val_metrics,
     accum_gated_wind,

@@ -1,7 +1,7 @@
 """The differentiable wind prior.
 
 ``compute_wind_prior`` takes PHYSICAL m/s and returns PHYSICAL m/s. Residualization and z-scoring
-are the caller's job (``vernier.train.build_prior_spec``); nothing here touches a stats table.
+are the caller's job (``vernier.prior_spec.build_prior_spec``); nothing here touches a stats table.
 
 Pipeline:
   1. interp   the coarse background wind on the fine grid, with the run's ``residual_mode`` so the

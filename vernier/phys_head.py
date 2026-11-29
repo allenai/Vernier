@@ -85,7 +85,7 @@ def _require_forecast_safe_prior(cfg: DictConfig) -> None:
     The mean solve reads whatever the `hrrr` conditioner carries (the forecast), but the
     stability / buoyancy / cloud-alpha terms read hrrr_thermo / hrrr_cloud, which stay on the
     analysis zarr; they must be off until those children are repointed to the forecast store."""
-    from vernier.train import conditioner_dtemp_source
+    from vernier.prior_spec import conditioner_dtemp_source
 
     # The thermo prior's dtemp knobs are legal when dtemp = skin_t − t2m comes off the model's
     # own conditioner streams (forecast store under hrrr_fc, so no leak). The wind prior's
@@ -369,7 +369,7 @@ def _dedup_an_store_children(cfg: DictConfig) -> None:
     _check_disjoint_source_vars fail-fasts at loader build (invisible to compose). Those children are inert unless a thermo/cloud knob is on —
     prior_extra_dataset_keys is the single gate — so drop the dead ones; if a knob IS on
     the collision is real: trim hrrr_cond_vars instead. Idempotent (pop of absent keys)."""
-    from vernier.train import prior_extra_dataset_keys
+    from vernier.prior_spec import prior_extra_dataset_keys
 
     needed = set(prior_extra_dataset_keys(cfg))
     clash = {"hrrr_cloud", "hrrr_thermo"} & needed
@@ -660,14 +660,14 @@ def build_phys_head_spec(cfg: DictConfig, prior_spec: dict | None, raw_model, *,
 
 def phys_inputs(prior_spec: dict, batch: dict, cond_streams: dict, pcfg):
     """Batch -> ``(PhysCtx, pin)``: the wind physics context plus the full
-    :func:`vernier.train.prior_physics_inputs` dict it was built from (PHYSICAL units). The
+    :func:`vernier.prior_spec.prior_physics_inputs` dict it was built from (PHYSICAL units). The
     thermo mean reads the de-normalized ``hrrr`` conditioner, the fine grid and the
     optional thermo child from the same ``pin`` the wind solve uses.
 
-    Reuses :func:`vernier.train.prior_physics_inputs`, so the mean and the prior can never
+    Reuses :func:`vernier.prior_spec.prior_physics_inputs`, so the mean and the prior can never
     disagree about what the physics is fed."""
     from vernier.physics import PhysCtx
-    from vernier.train import prior_physics_inputs
+    from vernier.prior_spec import prior_physics_inputs
 
     pin = prior_physics_inputs(prior_spec, batch, cond_streams, pcfg)
     ctx = PhysCtx(
@@ -693,9 +693,9 @@ def _wind_mean(head, prior_spec: dict, u_lr, v_lr, u_bg, v_bg, ctx, diag: dict, 
     ``prior.wind_mean=background`` (the thermo-only ablation) — the interpolated background
     itself, so the wind residual mean is exactly zero and no solve runs, or — under
     ``prior.wind_mean=wn`` — the WindNinja archive's wind (``wn_uv`` from
-    :func:`vernier.train.prior_physics_inputs`, background where it has no data), no solve.
+    :func:`vernier.prior_spec.prior_physics_inputs`, background where it has no data), no solve.
     With ``prior.hybrid_fine`` the bands finer than ``hybrid_octaves`` come from a second solve
-    (overridden knobs) or WindNinja (:func:`vernier.train.hybrid_wind`)."""
+    (overridden knobs) or WindNinja (:func:`vernier.prior_spec.hybrid_wind`)."""
     mode = prior_spec.get("wind_mean", "solve")
     if mode == "background":
         return u_bg, v_bg
@@ -707,14 +707,14 @@ def _wind_mean(head, prior_spec: dict, u_lr, v_lr, u_bg, v_bg, ctx, diag: dict, 
     u_prop, v_prop, aux = head.construct(u_lr, v_lr, ctx)
     u_m, v_m = head.solve(u_prop, v_prop, ctx, aux, diag=diag)
     if prior_spec.get("hybrid_wn"):
-        from vernier.train import hybrid_wind
+        from vernier.prior_spec import hybrid_wind
 
         if wn_uv is None:
             raise ValueError("prior.hybrid_fine=wn: no WindNinja wind in the physics inputs")
         diag["wn_cover"] = float(wn_uv[2].float().mean())
         return hybrid_wind(u_m, v_m, wn_uv[0], wn_uv[1], prior_spec["hybrid_octaves"])
     if prior_spec.get("hybrid_fine"):
-        from vernier.train import hybrid_wind
+        from vernier.prior_spec import hybrid_wind
 
         fine = copy.copy(head)
         fine.cfg = dataclasses.replace(head.cfg, **prior_spec["hybrid_fine"])
@@ -732,7 +732,7 @@ def _fill_thermo_mean(mean_z: torch.Tensor, prior_spec: dict, batch: dict, pin: 
     ruler. The caller supplies the already prepared physics inputs, so neither the
     wind solve nor its input preparation is repeated for the thermo channels.
     """
-    from vernier.train import thermo_prior_fields
+    from vernier.prior_spec import thermo_prior_fields
 
     thermo_mean = {}
     for var, (prior_f, bg_f) in thermo_prior_fields(prior_spec, batch, pin).items():

@@ -1,4 +1,4 @@
-"""Land-cover (NLCD) stratified station metrics (val_landcover/{cell,nbhd}/*; vernier/train.py). Station cells are grouped by the NLCD class of their own 100 m cell (`cell`) and by
+"""Land-cover (NLCD) stratified station metrics (val_landcover/{cell,nbhd}/*; vernier/eval_metrics.py). Station cells are grouped by the NLCD class of their own 100 m cell (`cell`) and by
 the dominant class of the surrounding ~1 km (`nbhd`), from the eval-only `nlcd` dataset child;
 cells outside NLCD are excluded. Per-group skill_fc is published like the terrain ladder."""
 
@@ -8,7 +8,7 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
-from vernier.train import (
+from vernier.eval_metrics import (
     _LANDCOVER_NS,
     _LC_GROUPS,
     _LC_LABELS,

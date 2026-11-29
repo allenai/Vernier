@@ -25,7 +25,7 @@ def validate_oneshot(cfg: DictConfig) -> None:
     """Reject analysis leakage and missing forecast addressing at composition."""
     if not oneshot_enabled(cfg):
         return
-    from vernier.train import prior_extra_dataset_keys
+    from vernier.prior_spec import prior_extra_dataset_keys
 
     def sel(path, default=None):
         return OmegaConf.select(cfg, path, default=default)

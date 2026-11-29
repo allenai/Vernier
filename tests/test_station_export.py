@@ -1,4 +1,4 @@
-"""val.station_export: station cells of a batch (vernier.train.station_export_points / _gather) and the pair-difference
+"""val.station_export: station cells of a batch (vernier.eval_metrics.station_export_points / _gather) and the pair-difference
 RMSE key of vernier.metrics.finalize_structure_metrics."""
 
 import math
@@ -6,7 +6,7 @@ import math
 import torch
 
 from vernier.metrics import finalize_structure_metrics, station_structure_sums
-from vernier.train import station_export_gather, station_export_points
+from vernier.eval_metrics import station_export_gather, station_export_points
 
 
 def test_points_keep_scored_station_cells_only():

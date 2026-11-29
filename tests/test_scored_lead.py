@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import torch
 
-import vernier.train as train
+import vernier.eval_metrics as eval_metrics
 from tests.test_sample_metrics import _tiny_model
 from vernier.data.dummy import make_dummy_station_dataset
 from vernier.data.fm_loader import SCORED_LEAD_KEY, ship_meta
@@ -37,11 +37,11 @@ def test_no_lead_key_without_a_lead_embedder():
 
 def test_scored_lead_prefers_the_scored_key_and_falls_back():
     meta = {"lead_hour": torch.tensor([5.0, 6.0])}
-    got = train._scored_lead({SCORED_LEAD_KEY: torch.tensor([7.0, 8.0])}, meta)
+    got = eval_metrics._scored_lead({SCORED_LEAD_KEY: torch.tensor([7.0, 8.0])}, meta)
     assert got is not None and torch.equal(got, torch.tensor([7.0, 8.0]))
-    fallback = train._scored_lead({}, meta)  # older loaders / dummy data
+    fallback = eval_metrics._scored_lead({}, meta)  # older loaders / dummy data
     assert fallback is not None and torch.equal(fallback, meta["lead_hour"])
-    assert train._scored_lead({}, {}) is None
+    assert eval_metrics._scored_lead({}, {}) is None
 
 
 def _lead_keys(batch_extra: dict) -> set[str]:
@@ -49,5 +49,7 @@ def _lead_keys(batch_extra: dict) -> set[str]:
     ds = make_dummy_station_dataset(model, n_samples=2, n_stations=40, seed=0)
     batch = torch.utils.data.default_collate([ds[i] for i in range(2)])
     batch.update(batch_extra)
-    acc = train.eval_sample_metrics(model, iter([batch]), torch.device("cpu"), nfe=2, max_batches=1, lead_time=True)
+    acc = eval_metrics.eval_sample_metrics(
+        model, iter([batch]), torch.device("cpu"), nfe=2, max_batches=1, lead_time=True
+    )
     return {k.rsplit("/", 1)[-1] for k in acc["sums"] if k.startswith("val_lead_time/")}
