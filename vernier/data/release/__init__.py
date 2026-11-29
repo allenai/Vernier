@@ -9,4 +9,6 @@ gives the model-ready sample.
 * :mod:`.reader`  the dataset (:class:`~vernier.data.release.reader.MaterializedSampleDataset`) and the train / eval loaders
 * :mod:`.store`   per-sample record access (:class:`~vernier.data.release.store.ReleaseSplit`)
 * :mod:`.codec`   the lossless per-child encoding of the records
+* :mod:`.manifest` and :mod:`.download`  the file manifest (sizes and sha256) and the download command
+* :mod:`.verify`  compare samples with the hashes stored in the release
 """
