@@ -12,6 +12,8 @@ import datetime
 import json
 import math
 import os
+import sys
+import traceback
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -411,3 +413,18 @@ def improved_checkpoint_score(
         return None
     score = math.fsum(float(value) / len(values) for value in values if value is not None)
     return score if score < best else None
+
+
+def run_or_exit(fn, *args) -> None:
+    """Call ``fn(*args)``; if it raises, print the error and end the process at once with status 1.
+
+    A failed run must not outlive its error. Interpreter teardown can wait forever on the data loader workers: after
+    a CUDA out-of-memory error a training process stayed alive, holding its GPU, until it was killed. ``SystemExit``
+    passes through unchanged."""
+    try:
+        fn(*args)
+    except (Exception, KeyboardInterrupt):
+        traceback.print_exc()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(1)

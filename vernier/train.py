@@ -62,6 +62,7 @@ from vernier.ddp import (
     read_rng_state,
     resolve_run_dir,
     restore_torch_rng,
+    run_or_exit,
     resume_best_score,
     save_ckpt,
     save_rng_state,
@@ -886,7 +887,7 @@ def ema_weights(raw_model, ema):
 def main() -> None:
     config_name, overrides = _parse_argv(sys.argv[1:])
     cfg = load_cfg(overrides, config_name=config_name)
-    run(cfg)
+    run_or_exit(run, cfg)
 
 
 def _parse_wandb_name(raw: str | None) -> str | None:
