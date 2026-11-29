@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import textwrap
+import time
 
 import pytest
 
@@ -28,6 +30,28 @@ def test_an_error_ends_the_process_even_with_a_thread_that_never_finishes():
     )
     assert out.returncode == 1
     assert "RuntimeError: out of memory 7" in out.stderr and "Traceback" in out.stderr
+
+
+def test_an_error_stops_the_child_processes():
+    out = _run(
+        """
+        import multiprocessing, time
+
+        def fail():
+            child = multiprocessing.get_context("fork").Process(target=time.sleep, args=(600,))
+            child.start()
+            print(child.pid, flush=True)
+            raise RuntimeError("boom")
+
+        run_or_exit(fail)
+        """
+    )
+    assert out.returncode == 1
+    pid = int(out.stdout.strip())
+    with pytest.raises(ProcessLookupError):  # the child is gone (it is reaped by init once it has been terminated)
+        for _ in range(50):
+            os.kill(pid, 0)
+            time.sleep(0.1)
 
 
 def test_success_returns_and_system_exit_passes_through():

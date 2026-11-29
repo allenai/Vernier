@@ -415,16 +415,36 @@ def improved_checkpoint_score(
     return score if score < best else None
 
 
+def _stop_children(grace: float = 5.0) -> None:
+    """Terminate this process's child processes (the data loader workers), then kill the ones still alive."""
+    import multiprocessing
+    import time
+
+    children = multiprocessing.active_children()
+    for child in children:
+        child.terminate()
+    deadline = time.monotonic() + grace
+    for child in children:
+        child.join(max(0.0, deadline - time.monotonic()))
+    for child in children:
+        if child.is_alive():
+            child.kill()
+
+
 def run_or_exit(fn, *args) -> None:
-    """Call ``fn(*args)``; if it raises, print the error and end the process at once with status 1.
+    """Call ``fn(*args)``; if it raises, print the error, stop the child processes and end the process with status 1.
 
     A failed run must not outlive its error. Interpreter teardown can wait forever on the data loader workers: after
-    a CUDA out-of-memory error a training process stayed alive, holding its GPU, until it was killed. ``SystemExit``
-    passes through unchanged."""
+    a CUDA out-of-memory error a training process stayed alive, holding its GPU, until it was killed. The workers
+    are stopped first because, left alone, they outlive the process and keep its GPU memory allocated.
+    ``SystemExit`` passes through unchanged."""
     try:
         fn(*args)
     except (Exception, KeyboardInterrupt):
         traceback.print_exc()
         sys.stdout.flush()
         sys.stderr.flush()
-        os._exit(1)
+        try:
+            _stop_children()
+        finally:
+            os._exit(1)
