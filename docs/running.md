@@ -13,7 +13,7 @@ been run yet.
 uv sync            # exact versions from uv.lock; or: pip install -e .
 ```
 
-- Python 3.10 or newer (3.12 tested).
+- Python 3.11 or newer (3.12 tested). `uv sync` fetches one when the system Python is older.
 - On Linux, `torch==2.11.0` and `torchvision==0.26.0` come from the PyTorch CUDA 12.8 wheel index. The wheels bring
   their own CUDA libraries; the machine needs only an NVIDIA driver recent enough for CUDA 12.8 (see the PyTorch
   install notes for the minimum driver version).

@@ -1,4 +1,4 @@
-"""Prior-centered FM on the current four-variable UNet/data contract, without Weka.
+"""Prior-centered FM on the current four-variable UNet/data contract, on synthetic data.
 
 The synthetic cases run the real frozen AlphaNet wind prior and thermo prior. Only
 the grid, UNet width and solver iteration limit are reduced for CPU execution.
