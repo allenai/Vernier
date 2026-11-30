@@ -52,7 +52,7 @@ Reference: `vernier_prob_weather` (Forecast\* in the table). Each run starts fro
 | MC dropout only | `ablations/prob_dropout_only` | |
 | Noise modulation only | `ablations/prob_noise_only` | |
 | No speed CRPS | `ablations/prob_no_speed_crps` | |
-| No spectral loss | `ablations/prob_no_spectral` | start from the `ablations/det_no_spectral` run. The config sets 280 samples per GPU, as the paper's run on 4 larger GPUs; that does not fit in 80 GB. On 8 GPUs of 80 GB add `batch_size=140`: the same global batch |
+| No spectral loss | `ablations/prob_no_spectral` | start from the `ablations/det_no_spectral` run |
 | Random init (2x steps) | `ablations/prob_random_init` | no `init_weights` |
 | Diff. seeds | `vernier_prob_weather` with `seed=42` and `seed=43` | scored as one ensemble, see below |
 | Diff. models | `vernier_prob_weather` and `vernier_prob_global` | scored as one ensemble: this is Vernier-Prob |
