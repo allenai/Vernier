@@ -80,7 +80,7 @@ Give several checkpoints to pool their members into one ensemble. The paper's op
 Vernier-Prob models, one with weather-conditioned noise and one with global noise, with 32 members each:
 
 ```bash
-python -m vernier.searchlight /models/vernier-prob-hrrr-ops /models/<second Vernier-Prob checkpoint> \
+python -m vernier.searchlight /models/vernier-prob-hrrr-ops /models/vernier-prob-global-ops \
     --members 64 ...
 ```
 

@@ -965,6 +965,11 @@ def run(run_dir: Path, cfg: DictConfig) -> None:
     ens_extra: list[tuple[torch.nn.Module, EMA]] = []
     ens_steps: list[int] = []  # each ensemble checkpoint's own step, filled at load
     ens_cfgs: list[DictConfig | None] = []  # each extra checkpoint's build config (None = cfg)
+    if bool(OmegaConf.select(cfg, "val.searchlight.enabled", default=False)):
+        raise SystemExit(
+            "val.searchlight is not an option of the validator. Run Searchlight with `python -m vernier.searchlight` "
+            "(docs/searchlight.md)."
+        )
     for _p in ens_paths[1:]:
         # a checkpoint of another noise architecture (its run's own fgn.*) is built from its own fgn settings
         ens_cfgs.append(ensemble_member_cfg(run_dir, cfg, _p))
