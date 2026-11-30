@@ -1,0 +1,99 @@
+# The training data
+
+`vernier-training_v1.zarr` holds every sample Vernier-Det and Vernier-Prob were trained, validated and tested on.
+A model is trained, validated and tested from this one store; nothing else is read.
+
+How the store was made, what was checked, and what release v1.1 removes for licensing reasons is described in
+[vernier/data/release/README.md](../vernier/data/release/README.md).
+
+## What it holds
+
+One Zarr v2 store of 525 GB (489 GiB) in about 246,000 files, with two datasets:
+
+| Dataset | Split | Samples | What it is |
+|---|---|---|---|
+| `spatio_temporal` | `train` | 11,200,000 | checkerboard train cells, 2017–2025. Vernier-Prob reads all of it, Vernier-Det the first 8,960,000 |
+| | `val` | 50,000 | validation cells, 2017–2025: the set of the ablation table. Validation during training reads the first 5,000 |
+| | `test` | 50,000 | test cells, January–September 2026: the main results table |
+| `operational` | `train` | 11,200,000 | all CONUS cells, 2017–2025 |
+| | `val` | 5,000 | 2024, in-sample: used only during training |
+| | `test` | 50,000 | January–September 2026: the operational results table, HRRR domain |
+
+```
+vernier-training_v1.zarr/
+  spatio_temporal/
+    train/  val/  test/     one group per split; rows are samples in index order
+    configs/  ...           the configs and provenance of the runs
+  operational/              same structure
+  static/                   terrain and the OlmoEarth embedding, only the chunks the samples touch
+  meta/                     HRRR coordinates and the small files the loader reads (normalisation statistics, regions)
+  MANIFEST.tsv              size and sha256 of every file
+```
+
+Most of the size is the static rasters, which every split reads:
+
+| Part | Size |
+|---|---|
+| `static/` (terrain and embedding) | 394 GB |
+| `train` of one dataset | 65 GB |
+| `val` or `test` of one dataset | under 0.5 GB |
+
+Per sample the store keeps the sampling trace (station, time, forecast initialisation and lead) and the raw reads the
+loader made for it: the HRRR forecast fields and the station observations. Reading a sample replays them through the
+loader's transforms, so it gives exactly the tensors the paper's models saw.
+
+Not in the store: roughness and land cover (no released model reads them), earlier HRRR frames (so the T = 3 ablation
+row cannot be trained from it), the AlphaEarth embedding, and the Pacific Northwest test of the operational table.
+
+## Download
+
+```bash
+python -m vernier.data.release.download /data/vernier-training_v1.zarr --url <address of the hosted store>
+```
+
+`--group spatio_temporal` fetches one dataset, and `--group spatio_temporal --split test` one split of it, each with
+the static rasters and the metadata it needs (so no download is smaller than 394 GB). The address can also be given as `$VERNIER_RELEASE_URL`. Every file is
+checked against the manifest as it arrives. An interrupted download resumes: files already present with the right size
+are kept. At the end the command reads 64 samples back and compares them with the hashes stored in the release.
+
+Then point the code at the store:
+
+```bash
+export VERNIER_RELEASE=/data/vernier-training_v1.zarr
+```
+
+## Check a copy
+
+```bash
+python -m vernier.data.release.manifest check $VERNIER_RELEASE                      # every file: size and sha256
+python -m vernier.data.release.verify $VERNIER_RELEASE --group spatio_temporal --split train --n 64
+```
+
+`manifest check` takes the same `--group` and `--split` as the download, and `--sizes-only` skips the hashes.
+`verify` reads samples through the loader and compares each with the hash stored when the release was built. Only
+training samples can be compared this way: the stored hash of a validation or test sample also covers a field this
+code does not read.
+
+## Read it as a dataset
+
+```python
+from vernier.data.release.reader import open_dataset
+
+train = open_dataset("/data/vernier-training_v1.zarr", "train", group="spatio_temporal")
+sample = train[0]   # the model-ready tensors of sample 0
+```
+
+- **Read in order.** Rows are stored by sample index and decoded about 1,000 at a time, so a sequential pass is fast and
+  random access is slow. The training loader reads consecutive runs.
+- **Dropped draws.** A validation or test draw that was rejected when the release was built reads as `None`.
+- **Configs.** `open_dataset` builds the loader from a config of this repository (`vernier_det` by default); pass
+  `config=` and `overrides=` for another.
+
+## For whoever hosts the store
+
+```bash
+python -m vernier.data.release.manifest build /path/to/vernier-training_v1.zarr MANIFEST.tsv --workers 64
+```
+
+Publish the result as `MANIFEST.tsv` at the root of the hosted store. Any server that serves the files over HTTPS
+under one address works.

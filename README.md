@@ -18,18 +18,21 @@ Python 3.10 or newer. On Linux this installs the PyTorch CUDA 12.8 wheels.
 
 ## Data
 
-Everything is read from one store, `vernier-training_v1.zarr`: the samples the models were trained, validated and tested
-on, in two datasets (`spatio_temporal` and `operational`). Point the code at it:
+Everything is read from one store, `vernier-training_v1.zarr` (525 GB): the samples the models were trained, validated
+and tested on, in two datasets (`spatio_temporal` and `operational`). Download it, or one dataset or split of it:
 
 ```bash
-export VERNIER_RELEASE=/path/to/vernier-training_v1.zarr
+python -m vernier.data.release.download /data/vernier-training_v1.zarr --url <address of the hosted store>
 ```
 
-Check that the store reads correctly:
+The command checks every file against the store's manifest and reads a few samples back. Then point the code at the
+store:
 
 ```bash
-python -m vernier.data.release.verify $VERNIER_RELEASE --group spatio_temporal --split train --n 64
+export VERNIER_RELEASE=/data/vernier-training_v1.zarr
 ```
+
+[docs/data.md](docs/data.md) describes the store, partial downloads and how to read it as a dataset.
 
 ## Train
 
