@@ -27,7 +27,6 @@ def test_effective_test_cfg_legacy_cfg_without_test_node():
 def test_as_test_key():
     assert _as_test_key("val/mse") == "test/mse"
     assert _as_test_key("val/u10/crps") == "test/u10/crps"
-    assert _as_test_key("val_sims/u10/crps") == "test_sims/u10/crps"
     assert _as_test_key("val/samples/003") == "test/samples/003"
 
 

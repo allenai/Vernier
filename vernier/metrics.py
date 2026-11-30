@@ -1351,26 +1351,6 @@ def pair_struct_losses_from_stats(
     return corr, logs, diag
 
 
-def pair_struct_losses(
-    pred: torch.Tensor,
-    obs: torch.Tensor,
-    mask: torch.Tensor,
-    channels: Sequence[int],
-    *,
-    res_m: float,
-    bands: Sequence[tuple[float, float]],
-    eps: float = 1.0e-8,
-    min_pairs: int = 2,
-) -> tuple[torch.Tensor, torch.Tensor, dict[str, float]]:
-    """Local stats -> cross-rank pool -> ``(pair_corr, log_s, diag)``.
-
-    Under DDP the scalars are the GLOBAL losses, replicated on every rank, and each rank's backward
-    yields its local share of the global gradient. DDP then AVERAGES gradients over ranks, so a
-    caller adding ``w * loss`` to a per-rank objective must scale by the world size."""
-    stats = pair_struct_stats(pred, obs, mask, channels, res_m=res_m, bands=bands)
-    return pair_struct_losses_from_stats(dist_pool_pair_stats(stats), eps=eps, min_pairs=min_pairs)
-
-
 # R_all (the paper's structure metric): the EQUAL-weight mean of the per-band station-pair difference
 # correlations over 0.1-1 / 1-2 / 2-3 / 3-5 / 5-10 / 10-20.4 km (20.4 km = the 144 px tile diagonal), so the far more
 # numerous long-range pairs do not dominate. Logged only when every bucket was scored (val.struct_bands).
@@ -1674,23 +1654,6 @@ def lpips(gen: torch.Tensor, real: torch.Tensor, lpips_fn, device, batch_size: i
 
 # ---------------------------------------------------------------------------
 # Ensemble CRPS
-
-
-def crps_fair(X: torch.Tensor, y: torch.Tensor) -> float:
-    """Fair/unbiased ensemble CRPS, averaged over channels and pixels.
-
-    ``X`` is ``(..., M, C, H, W)`` (M ensemble members), ``y`` is ``(..., C, H, W)``.
-    Estimator (Gneiting & Raftery 2007):
-        CRPS = E|X - y| - (1/2) E|X - X'|,  X ⟂ X' ~ F
-    with the pair term computed unbiasedly as ``Σ_{i≠j}|X_i-X_j| / (M(M-1))``.
-    """
-    M = X.shape[-4]
-    if M < 2:
-        raise ValueError(f"crps_fair needs M>=2 ensemble members, got {M}.")
-    term1 = (X - y.unsqueeze(-4)).abs().mean(dim=-4)
-    diff = (X.unsqueeze(-4) - X.unsqueeze(-5)).abs()
-    term2 = diff.sum(dim=(-4, -5)) / (M * (M - 1))
-    return float((term1 - 0.5 * term2).mean())
 
 
 def crps_fair_map(X: torch.Tensor, y: torch.Tensor) -> torch.Tensor:

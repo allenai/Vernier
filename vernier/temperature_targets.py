@@ -146,8 +146,3 @@ def primary_scales(spec, cfg):
     if rest:
         scales.update(zip(rest, _mean_std(str(cfg.residual_stats_name), rest)[1]))
     return tuple(float(scales[v]) for v in variables)
-
-
-def wind_channels(x):
-    """Wind-only boundary for physics/DivCurl, with or without an ensemble axis."""
-    return x.narrow(x.ndim - 4, 0, 2)

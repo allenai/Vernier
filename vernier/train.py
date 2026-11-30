@@ -1653,77 +1653,6 @@ def wind_speed_of(t: torch.Tensor, variables: list[str]) -> torch.Tensor | None:
     return None
 
 
-# Scale bands of a correction field (val.band_skill), atrous_bands order fine -> coarse with J=6 on
-# the 100 m grid: b5 0.2-0.4 km, b4 0.4-0.8, b3 0.8-1.6, b2 1.6-3.2, b1 3.2-6.4, b0 6.4-12.8 km,
-# coarse > 12.8 km (the residual). Names follow the coarse-to-fine public order of the band table.
-BAND_NAMES = ("b5", "b4", "b3", "b2", "b1", "b0", "coarse")
-
-
-def band_variant_fields(pred: torch.Tensor, base: torch.Tensor) -> list[tuple[str, torch.Tensor]]:
-    """The fields :func:`band_skill_sums` scores: ``base``, ``full``, and per band of the correction
-    ``pred - base`` (:data:`BAND_NAMES`) ``upto/<band>`` (cumulative coarse -> band), ``only/<band>``
-    and ``drop/<band>``. PHYSICAL ``(B, C, T, H, W)`` in, same shape out."""
-    b, c, t, h, w = pred.shape
-    d = (pred - base).float()
-    flat = d.permute(0, 2, 1, 3, 4).reshape(b * t, c, h, w)
-    bands = [x.reshape(b, t, c, h, w).permute(0, 2, 1, 3, 4) for x in atrous_bands(flat, len(BAND_NAMES) - 1)]
-    base = base.float()
-    fields: list[tuple[str, torch.Tensor]] = [("base", base), ("full", pred.float())]
-    cum = base
-    for name, bd in reversed(list(zip(BAND_NAMES, bands))):  # coarse -> fine
-        cum = cum + bd
-        fields.append((f"upto/{name}", cum))
-    for name, bd in zip(BAND_NAMES, bands):
-        fields.append((f"only/{name}", base + bd))
-        fields.append((f"drop/{name}", pred.float() - bd))
-    return fields
-
-
-def _band_strata_vars(variables) -> tuple[str, ...]:
-    """Variables the band x strata pools score: every channel but the u10 / v10 components,
-    plus the derived wind speed when the pair is present."""
-    vs = [v for v in variables if v not in ("u10", "v10")]
-    if "u10" in variables and "v10" in variables and _WS_VAR not in vs:
-        vs.append(_WS_VAR)
-    return tuple(vs)
-
-
-def band_skill_sums(
-    pred: torch.Tensor,
-    obs: torch.Tensor,
-    base: torch.Tensor,
-    mask: torch.Tensor | None,
-    variables: list[str],
-    fields: list[tuple[str, torch.Tensor]] | None = None,
-) -> dict[str, tuple[float, float, float]]:
-    """Per-scale-band attribution of a prediction's skill over a baseline (PHYSICAL tensors
-    ``(B, C, T, H, W)``, ``variables`` naming the channels). The correction ``d = pred - base``
-    is split into the 7 :data:`BAND_NAMES` bands (they sum back to ``d`` exactly) and scored at the
-    station cells ``mask`` for, per band: ``only`` = base + that band, ``drop`` = pred - that band,
-    ``upto`` = base + every band from coarse down to it (so ``upto/b5`` == pred); plus ``base``
-    and ``full``. Returns ``{"<kind>[/<band>]/<var>": (sum squared error, sum abs error, count)}``,
-    including ``wind_speed`` when u10/v10 are present. Skill = 1 - mse(kind) / mse(base).
-    ``fields`` reuses a :func:`band_variant_fields` result for the same ``pred`` / ``base``."""
-    c = pred.shape[1]
-    if fields is None:
-        fields = band_variant_fields(pred, base)
-    per_var = mask is not None and mask.shape[1] == c
-    m_ws = wind_speed_mask(mask, variables)
-    s_obs = wind_speed_of(obs.float(), variables)
-    out: dict[str, tuple[float, float, float]] = {}
-    for kind, f in fields:
-        for i, vn in enumerate(variables):
-            mi = mask[:, i : i + 1] if (per_var and mask is not None) else mask
-            se, ae, _e, cnt = masked_error_sums(f[:, i : i + 1], obs[:, i : i + 1].float(), mi)
-            out[f"{kind}/{vn}"] = (float(se), float(ae), float(cnt))
-        if s_obs is not None and _WS_VAR not in variables:
-            s_f = wind_speed_of(f, variables)
-            assert s_f is not None
-            se, ae, _e, cnt = masked_error_sums(s_f, s_obs, m_ws)
-            out[f"{kind}/{_WS_VAR}"] = (float(se), float(ae), float(cnt))
-    return out
-
-
 def wind_speed_mask(mask: torch.Tensor | None, variables: list[str]) -> torch.Tensor | None:
     """``(B,1,T,H,W)`` bool mask of cells where the SPEED is defined: the
     ``wind_speed`` channel's own mask, or — for a component pair — the INTERSECTION of
@@ -2197,28 +2126,6 @@ def _crop_offset(v) -> tuple[int, int]:
 
 
 @torch.no_grad()
-def decoder_internals(decoder, tokens: torch.Tensor, skip: torch.Tensor | None) -> dict | None:
-    """The CovariateDecoder's terms for one batch (fp16, CPU, ``(B*T, ·, H, W)``): ``c``, ``aphi``,
-    ``gpf``, ``g``, ``a_rms``, ``phi``, ``prior_fine``, plus two static summaries — ``terrain`` (the
-    first static skip channel) and ``static_edge`` (mean gradient magnitude over all static channels,
-    where land cover / embedding / terrain change). None for decoders without ``components``."""
-    if skip is None or not hasattr(decoder, "components"):
-        return None
-    comp = decoder.components(tokens, skip)
-    t = tokens.shape[2]
-    from vernier.models.ms_encoder import align_frames
-
-    sk = align_frames(skip, t).permute(0, 2, 1, 3, 4).reshape(-1, skip.shape[1], *skip.shape[-2:])
-    st = sk.index_select(1, decoder.static_idx.to(sk.device)).float()
-    gy = F.pad(st[..., 1:, :] - st[..., :-1, :], (0, 0, 0, 1))
-    gx = F.pad(st[..., :, 1:] - st[..., :, :-1], (0, 1, 0, 0))
-    out = {k: v.detach().float().cpu().half() for k, v in comp.items()}
-    out["terrain"] = st[:, :1].cpu().half()
-    out["static_edge"] = (gx.square() + gy.square()).sqrt().mean(1, keepdim=True).cpu().half()
-    return out
-
-
-@torch.no_grad()
 def eval_sample_metrics(
     raw_model,
     eval_loader,
@@ -2287,10 +2194,8 @@ def eval_sample_metrics(
     ``crps_members>=2`` — per-variable ensemble CRPS ``val/<var>/crps`` (M members
     incl. the deterministic draw, all generated in ONE batched forward, masked to
     station cells) plus ``val_ens/<var>/crps`` (the SAME members/obs mapped to
-    physical absolute units via ``_to_phys`` — K, m/s — comparable to the sims CRPS
-    regardless of the eval-space flags); with a sims target the same members also
-    score a full-field ``val_sims/<v>/crps`` vs the dense sim (physical when
-    de-residualized) — no extra sampling; ``val/skill`` is derived later from the
+    physical absolute units via ``_to_phys`` — K, m/s — regardless of the eval-space
+    flags); ``val/skill`` is derived later from the
     pooled MSEs. Image metrics (PSNR/SSIM/LPIPS) are a mask-blind
     mean-of-batch-means in ``img``.
 
@@ -2950,8 +2855,6 @@ def eval_sample_metrics(
         if score_prior is not None:
             # Score the PHYSICS PRIOR (interp + prior, no model) as if it were the prediction,
             # so it gets every metric family the model gets (pointwise, struct, strata, dir).
-            # 'lowpass' drops the prior's two finest à-trous octaves (200-800 m, the
-            # val_lowpass band) first: full vs lowpass = what the prior's fine band is worth.
             if _rp is None:
                 raise ValueError("val.score_prior needs a physics prior in the config")
             if exact_bg and not prior_exact_bg and not offline_prior:
@@ -2981,14 +2884,6 @@ def eval_sample_metrics(
                     if float(_tot[_ci]) > 0:
                         _add(f"val_ens/{recon_vars[_ci]}/spread_local_frac", float(_loc[_ci]), float(_tot[_ci]))
         gens = member_gens[0]  # member 0 == the old single-sample draw (pointwise/image metrics unchanged)
-        # FiLM decoder diagnostic: the ConvTokenDecoder's film branch records, on its last
-        # forward, the RMS of the multiplicative term tanh(gamma) * x and of the additive term
-        # beta (a pattern from the static skip alone). Averaged over val batches as
-        # val/decoder/film/{x_rms,gamma_x_rms,beta_rms,beta_frac}; beta_frac is beta's share.
-        _cds = getattr(raw_model, "conv_decoders", None)
-        if _cds is not None and len(_cds) > 0 and getattr(_cds[0], "film_stats", None):
-            for _fk, _fv in _cds[0].film_stats.items():
-                _add(f"val/decoder/film/{_fk}", float(_fv), 1.0)
         gen = gens[primary]
         hrrr = cond_streams.get(bg_stream)  # residual background (stations: "hrrr"; forecast: "forecast")
         if multi_temp and hrrr is not None:
@@ -3049,15 +2944,6 @@ def eval_sample_metrics(
         # Pooled pointwise: prediction (+ per-var bias) and the just-use-background baseline.
         _accum_pointwise("val/", pred_e, obs_e, mask, with_bias=True)
         _accum_lead("", pred_e, obs_e, mask)
-        # Low-pass rescoring: score the delivered field without its two finest à-trous octaves
-        # (200-800 m on the 100 m grid, the fineband_bg / bullseye_ratio band) at the same
-        # station cells. _combine derives val_lowpass/<var>/skill/<fc|an> and
-        # val/<var>/fineband_gain = skill(full) - skill(low-passed): > 0 means the fine band
-        # carries information the stations confirm. Skipped on tiny (dummy) grids.
-        if min(int(pred_e.shape[-2]), int(pred_e.shape[-1])) >= 16:
-            _b, _c, _t, _h, _w = pred_e.shape
-            _lp = atrous_bands(pred_e.float().reshape(_b * _c * _t, 1, _h, _w), 2)[-1].reshape(_b, _c, _t, _h, _w)
-            _accum_pointwise("val_lowpass/", _lp, obs_e, mask, with_bias=False)
         base_e = None
         if bg_raw_p is not None:
             base_e = _phys_to_eval(bg_raw_p)
@@ -3132,10 +3018,8 @@ def eval_sample_metrics(
                 gen_phys, obs_phys, mask, list(recon_vars), twae_thresholds, background=bg_raw_p
             ).items():
                 _add(key, num, count)
-        # val.band_skill fields (base / full / upto / only / drop), built once per batch and shared by
-        # the pointwise band skill, the per-band struct corr and the band x strata pools below.
-        # (family, labels, per-cell stratum ids, variables) registered by each strata ladder below.
-        _band_strata: list[tuple[str, tuple[str, ...], torch.Tensor, tuple[str, ...]]] = []
+        # (family, labels, per-cell stratum ids) registered by each strata ladder below, for the ensemble ladders.
+        _ladders: list[tuple[str, tuple[str, ...], torch.Tensor]] = []
         _accum_lead("", gen_phys, obs_phys, mask, phys=True)  # public per-lead mae: PHYSICAL units
         # Public bicubic-HRRR baseline in physical units at the same station cells:
         # val_hrrr/<var>/phys/{mae,mse,corr,std_ratio} — the raw forecast scored exactly like the
@@ -3326,7 +3210,7 @@ def eval_sample_metrics(
             if "bg" in ws_axes and bg_raw_p is not None:
                 if s_bg is not None:
                     ids_bg = _ws_bucket_ids(s_bg)
-                    _band_strata.append(("wind_bg", _WS_LABELS, ids_bg, (_WS_VAR,)))
+                    _ladders.append(("wind_bg", _WS_LABELS, ids_bg))
                     _accum_wind("bg", ids_bg, s_gen, s_obs, m_ws)
                     _accum_wind("bg", ids_bg, s_bg, s_obs, m_ws, tag="hrrr/")  # skill_fc fuel
             if "obs" in ws_axes:
@@ -3407,7 +3291,7 @@ def eval_sample_metrics(
             assert terrain_strat is not None  # tr_on implies a spec
             _hw_r = (int(gen.shape[-2]), int(gen.shape[-1]))
             ids_dh = terrain_strat_ids(_terr_src, terrain_strat, _hw_r, int(gen.shape[2]), batch)
-            _band_strata.append(("terrain_dh", _DH_LABELS, ids_dh, _band_strata_vars(recon_vars)))
+            _ladders.append(("terrain_dh", _DH_LABELS, ids_dh))
             _pvm_r = mask.shape[1] == gen_phys.shape[1]
             _bg_r = bg_raw_p
             for _i, _vn in enumerate(recon_vars):
@@ -3443,7 +3327,7 @@ def eval_sample_metrics(
             s_bg_l = wind_speed_of(_bg_l, recon_vars) if (s_obs_l is not None and _bg_l is not None) else None
             m_ws_l = wind_speed_mask(mask, recon_vars) if s_obs_l is not None else None
             for _ax, _ids in ids_lc.items():
-                _band_strata.append((f"landcover_{_ax}", _LC_LABELS, _ids, _band_strata_vars(recon_vars)))
+                _ladders.append((f"landcover_{_ax}", _LC_LABELS, _ids))
                 for _i, _vn in enumerate(recon_vars):
                     p_v, o_v = gen_phys[:, _i : _i + 1].float(), obs_phys[:, _i : _i + 1].float()
                     m_v = (mask[:, _i : _i + 1] if _pvm_l else mask[:, :1]).bool()
@@ -3458,14 +3342,6 @@ def eval_sample_metrics(
                     accum_scalar_strata(_add, _base, _LC_LABELS, _ids, s_gen_l, s_obs_l, m_ws_l)
                     if s_bg_l is not None:
                         accum_scalar_strata(_add, _base, _LC_LABELS, _ids, s_bg_l, s_obs_l, m_ws_l, tag="hrrr/")
-        # val.band_skill x strata (val_band_strata/<family>/<kind>/<var>/*/<label>): the base / full /
-        # upto / only fields pooled by the SAME per-cell strata ids as the ladders above, so per
-        # stratum skill = 1 - mse(kind) / mse(base) (full == the ladder's own skill_fc). The drop
-        # variants are left out (they mirror only); u10 / v10 are scored as wind speed only.
-        # DISTANCE-TO-TRAIN STRATIFICATION (val_trainprox/<dist|reach>/*; see _TRAINPROX_NS). Bands
-        # ride the batch's post-crop station identities, so the sample list is unchanged; scored
-        # station cells that carry no identity are counted in val_trainprox/unassigned_frac.
-        _tp_sid, _tp_yx = batch.get("stations_sid"), batch.get("stations_yx")
         # Station BURN-IN monitor: per-pixel fine-band energy (2 finest octaves) of the
         # model's OWN CORRECTION map (gen_fe: delta_z on phys-head runs, the raw output
         # otherwise), pooled separately over station vs non-station cells — _combine
@@ -3567,16 +3443,6 @@ def eval_sample_metrics(
         # cross-variable mean and pops them). The an ratios pool ONLY analysis-valid
         # cells (numerator and denominator share the mask).
         hw_e = (int(gen.shape[-2]), int(gen.shape[-1]))
-        # Physical sim on the recon-var channel layout (wind channels only) for the
-        # structure-function diagnostic; set inside the sims block when de-residualized.
-        # Dense sims (WindNinja) target — wind-only (single var -> per-var only):
-        #   (b) val_sims/<v>/nse : DENSE skill vs the sim's OWN variance, 1 - MSE(model,sims)/Var(sims)
-        #       — how much of the dense WindNinja field the model reproduces (sims = truth).
-        #   (c) val_sims/[<v>/]ms_ssim : full-field texture compare of the model's dense output
-        #       to the DENSE sim (not the sparse stations) — see the block below.
-        #   (d) val_sims/<v>/crps : ensemble CRPS vs the dense sim, from the SAME members as
-        #       val/<var>/crps (no extra sampling), full-field (no station mask).
-        # No HRRR baseline here — Set 1 (val/<v>/skill, all vars) already covers "vs interpolated HRRR".
         # Physics-prior dense PHYSICAL wind field for the structure-function diagnostic,
         # mapped into recon-var channels via the SAME de-residualization as gen_phys (gen's
         # stats table + background, NOT the sims ones) so its S(d)/corr(d) curves are directly
@@ -3757,9 +3623,7 @@ def eval_sample_metrics(
                     _add(k, num, cnt)
         # (Primary-target image metrics — val/{psnr,ssim,ms_ssim,lpips} + per-var —
         # removed: off-station the eval-space target IS the background, so
-        # these scored similarity to the smooth mean and rewarded blur. Texture is
-        # scored against the dense sim (val_sims/*, below); pooled MSE/MAE/skill and
-        # every phys/* metric are unaffected.)
+        # these scored similarity to the smooth mean and rewarded blur.)
         # Per-variable ensemble CRPS (samples only): M extra draws, masked to the
         # station cells (sparse, so memory stays small even at 256²).
         if do_crps:
@@ -3791,7 +3655,7 @@ def eval_sample_metrics(
                 """Rescore-only ensemble keys on the det's relief / land-cover / lead ladders: CRPS,
                 ensemble-mean bias / MAE and HRRR's on the same cases. ``cells`` (B, T, H, W) are the station cells
                 ``mem`` (K, N) / ``ob`` / ``bg`` (N,) were gathered from, in the same order."""
-                for fam, labels_, ids_, _vars in _band_strata:
+                for fam, labels_, ids_ in _ladders:
                     if fam == "terrain_dh":
                         base_ = f"{_TERRAIN_NS}/dh/{vn}"
                     elif fam.startswith("landcover_"):
@@ -3914,8 +3778,8 @@ def eval_sample_metrics(
                 if yv.numel():
                     cm = crps_fair_map(torch.stack(members[vn], 0), yv)
                     _add(f"val/{vn}/crps", float(cm.sum()), float(cm.numel()))
-                    # Same members/obs mapped to PHYSICAL absolute units (K, m/s) via _to_phys —
-                    # directly comparable to val_sims/<v>/crps, independent of the eval-space flags.
+                    # Same members/obs mapped to PHYSICAL absolute units (K, m/s) via _to_phys,
+                    # independent of the eval-space flags.
                     mp = torch.stack(members_phys[vn], 0)  # (E, N) — station cells only
                     yp = obs_phys[:, i][mi]
                     cp = crps_fair_map(mp, yp)
@@ -5386,25 +5250,6 @@ def _combine_val_metrics(
     #   /an  vs the HRRR ANALYSIS at the same valid time via the `an_ref` child —
     #        forecast-mode only (an analysis run's background IS the analysis).
     _skill("val/mse", "val/hrrr/mse", f"val/skill/{cond_tag}")
-    # val.band_skill: per-band skill vs the same-unit physical baseline (val_band/base/<var>/mse).
-    for _bk in [
-        k for k in out if k.startswith("val_band/") and k.endswith("/mse") and not k.startswith("val_band/base/")
-    ]:
-        _skill(_bk, f"val_band/base/{_bk.split('/')[-2]}/mse", _bk[: -len("mse")] + f"skill_{cond_tag}")
-    # val.band_skill x strata: val_band_strata/<fam>/<kind...>/<var>/mse/<label> vs the same
-    # stratum's base; publish the base's station count; keep skill + mae only.
-    _bs_keys = [k for k in out if k.startswith("val_band_strata/")]
-    for _bk in _bs_keys:
-        _p = _bk.split("/")
-        if _p[-2] != "mse" or _p[2] == "base":
-            continue
-        _skill(_bk, "/".join([*_p[:2], "base", *_p[-3:]]), "/".join([*_p[:-2], f"skill_{cond_tag}", _p[-1]]))
-    for _bk in _bs_keys:
-        _p = _bk.split("/")
-        if _p[2] == "base" and _p[-3:-1] == ["phys", "bias"]:
-            out["/".join([*_p[:-3], "count", _p[-1]])] = float(counts.get(_bk, 0.0))
-        if _p[-2] == "mse" or _p[-3:-1] == ["phys", "bias"]:
-            out.pop(_bk, None)
     for vn in var_names:
         _skill(f"val/{vn}/mse", f"val/hrrr/{vn}/mse", f"val/{vn}/skill/{cond_tag}")
     # Consume mean-prediction sums before removing the conditioner baseline.
@@ -5414,15 +5259,6 @@ def _combine_val_metrics(
         ref = base.replace("val_ens_mean", "val/hrrr", 1)
         _skill(key, f"{ref}/mse", f"{base}/skill/{cond_tag}")
         out.pop(key)
-    # Low-passed twin (val_lowpass/* fuels from eval_sample_metrics): skill of the delivered
-    # field with its 200-800 m band removed, and fineband_gain = full - low-passed. Positive
-    # = the fine band is information the stations confirm; <= 0 = texture they cannot see.
-    _skill("val_lowpass/mse", "val/hrrr/mse", f"val_lowpass/skill/{cond_tag}")
-    for vn in var_names:
-        _skill(f"val_lowpass/{vn}/mse", f"val/hrrr/{vn}/mse", f"val_lowpass/{vn}/skill/{cond_tag}")
-        _full, _lp = out.get(f"val/{vn}/skill/{cond_tag}"), out.get(f"val_lowpass/{vn}/skill/{cond_tag}")
-        if _full is not None and _lp is not None:
-            out[f"val/{vn}/fineband_gain"] = _full - _lp
     # Leave-one-band-out station gains. Numerator and denominator share the same
     # valid cells and are pooled globally before division, including derived speed.
     from vernier.metric_semantics import BAND_GAIN_VERSION
@@ -5652,30 +5488,13 @@ def _combine_val_metrics(
         and "/mse/" in k
     ]:
         out.pop(k)  # fuels consumed (all axes, all families)
-    # Sims target — two wind-only skill views (Set 2); no HRRR baseline (Set 1 covers that).
-    sims_vns = sorted(
-        {k.split("/")[1] for k in out if k.startswith("val_sims/") and k.count("/") == 2 and k.endswith("/mse")}
-    )
-    for vn in sims_vns:
-        # DENSE NSE: 1 - MSE(model, sims) / Var(sims) — fraction of the sim's variance explained
-        # (1=perfect, 0=no better than the sim's mean, <0=worse). Var from the accumulated moments.
-        # The mse is a FUEL (consumed): nse + mae + bias + crps + the band ladder stay public.
-        m1 = out.pop(f"val_sims/{vn}/_m1", None)
-        m2 = out.pop(f"val_sims/{vn}/_m2", None)
-        if m1 is not None and m2 is not None and (var := m2 - m1 * m1) > 1e-12:
-            out[f"val_sims/{vn}/nse"] = 1.0 - out[f"val_sims/{vn}/mse"] / var
-        out.pop(f"val_sims/{vn}/mse", None)
-    out.pop("val_sims/mse", None)
-    # (skill_vs_sims removed with its val/sims_at_stn/* fuel — a
-    # model-independent constant baseline that was re-logged every step.)
     # PHASE/AMPLITUDE (Taylor) split from pooled moments — every key group carrying the
     # `_pm1/_pm2/_rm1/_rm2/_pr` suffixes (p = prediction, r = reference) yields
     #   <base>/std_ratio = σ_p/σ_r   (AMPLITUDE: energy vs the reference)
     #   <base>/corr      = ρ(p, r)   (PHASE: is the structure where the reference puts it)
     # via the exact decomposition MSE = bias² + (σ_p−σ_r)² + 2σ_pσ_r(1−ρ). Covers the
     # station-side `val/<var>/phys/*` (reference = obs at station cells — the amplitude
-    # arbiter against real observations) and the banded `val_sims/<var>/<band>/*`
-    # (reference = the dense sim per à-trous octave). Pooled Σ/Σcount moments, so the
+    # arbiter against real observations). Pooled Σ/Σcount moments, so the
     # values equal one pass over the concatenated val set.
     for base in sorted({k[: -len("/_pm1")] for k in out if k.endswith("/_pm1")}):
         mom = [out.pop(f"{base}/{suf}", None) for suf in ("_pm1", "_pm2", "_rm1", "_rm2", "_pr")]
@@ -5699,11 +5518,6 @@ def _combine_val_metrics(
     finalize_structure_metrics(out)
     # val.struct_members: each member's R_all -> mean / std over members; the variogram score's R_all-bucket mean.
     finalize_member_structure_metrics(out)
-    # val.band_skill struct variants: keep only the headline corr / amp_ratio per variant.
-    for k in [
-        k for k in out if k.startswith("val_band/") and "/struct/" in k and not k.endswith(("/corr", "/amp_ratio"))
-    ]:
-        del out[k]
     # val.struct_strata: keep the headline corr / amp_ratio (model and references) per stratum, plus
     # the stratum's total station-pair count across distance bands.
     for k in [k for k in out if k.startswith("val_struct_strata/") and "/n_pairs@" in k]:

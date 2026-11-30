@@ -169,4 +169,3 @@ def test_as_test_key_remaps_lead_time():
     assert _as_test_key("val_lead_time/t2m/mae/L01-06") == "test_lead_time/t2m/mae/L01-06"
     assert _as_test_key("val_lead_time/t2m/skill_by_lead") == "test_lead_time/t2m/skill_by_lead"
     assert _as_test_key("val/mse") == "test/mse"
-    assert _as_test_key("val_sims/ws/crps") == "test_sims/ws/crps"
