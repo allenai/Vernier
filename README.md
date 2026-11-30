@@ -26,23 +26,22 @@ and tested on, in two datasets (`spatio_temporal` and `operational`). Download i
 python -m vernier.data.release.download /data/vernier-training_v1.zarr --url <address of the hosted store>
 ```
 
-The command checks every file against the store's manifest and reads a few samples back. Then point the code at the
-store:
-
-```bash
-export VERNIER_RELEASE=/data/vernier-training_v1.zarr
-```
+The command checks every file against the store's manifest and reads a few samples back.
 
 [docs/data.md](docs/data.md) describes the store, partial downloads and how to read it as a dataset.
 
 ## Train
 
 ```bash
-torchrun --standalone --nproc_per_node=8 -m vernier.train vernier_det run_name=my_det
+torchrun --standalone --nproc_per_node=8 -m vernier.train vernier_det \
+    --data /data/vernier-training_v1.zarr --out /scratch/runs run_name=my_det
 ```
 
+`--data` (the store) and `--out` (where run folders are written) are required. To leave them out of every command, set
+`VERNIER_RELEASE` and `VERNIER_RUNS` in the environment or in a `.env` file (copy `.env.example`):
+
 ```bash
-torchrun --standalone --nproc_per_node=8 -m vernier.train vernier_prob_weather run_name=my_prob init_weights=runs/<my_det run>/final.pt
+torchrun --standalone --nproc_per_node=8 -m vernier.train vernier_prob_weather run_name=my_prob init_weights=/scratch/runs/<my_det run>/final.pt
 ```
 
 | Config | Model |
@@ -52,8 +51,9 @@ torchrun --standalone --nproc_per_node=8 -m vernier.train vernier_prob_weather r
 | `*_operational` | the same three models trained on all CONUS stations |
 | `ablations/*`, `baselines/*` | one config per row of the ablation table and per trained baseline: [docs/ablations.md](docs/ablations.md) |
 
-Runs go to `runs/` (or `$VERNIER_RUNS`). Any config value can be overridden on the command line as `key=value`.
-Metrics are printed and written to the run folder; add `logger.mode=wandb` for Weights & Biases.
+Any config value can be overridden on the command line as `key=value`. Metrics are printed and written to the run
+folder. To also log to Weights & Biases, run `wandb login` once (or set `WANDB_API_KEY`) and add
+`--wandb-project <name>`.
 
 [docs/running.md](docs/running.md) covers other GPU counts and sizes, resuming, preemption, shared memory and a
 Slurm example.
@@ -63,7 +63,7 @@ Slurm example.
 Score a checkpoint of a finished run on the validation set:
 
 ```bash
-python -m vernier.validate runs/<run> val.rescore=final.pt val.n_samples=50000
+python -m vernier.validate /scratch/runs/<run> val.rescore=final.pt val.n_samples=50000
 ```
 
 ### Checkpoints saved before this release

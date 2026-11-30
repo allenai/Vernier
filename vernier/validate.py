@@ -84,6 +84,7 @@ from vernier.train import (
     build_loss_weighting,
     build_phys_head_spec,
     ema_weights,
+    flag_overrides,
     resolve_regions,
 )
 from vernier.eval_metrics import (
@@ -1353,8 +1354,9 @@ def run(run_dir: Path, cfg: DictConfig) -> None:
 
 _USAGE = (
     "vernier.validate: missing run directory.\n"
-    "Usage: torchrun --standalone --nproc_per_node=N -m vernier.validate <run_dir> [overrides...]\n"
-    "  <run_dir>  a training run directory containing cfg.yaml + checkpoints."
+    "Usage: torchrun --standalone --nproc_per_node=N -m vernier.validate <run_dir> [--data DIR] [key=value ...]\n"
+    "  <run_dir>   a training run directory containing cfg.yaml + checkpoints.\n"
+    "  --data DIR  the training data, when it is not where the run's cfg.yaml says."
 )
 
 
@@ -1363,7 +1365,7 @@ def main() -> None:
     if not argv or argv[0].startswith("-") or "=" in argv[0]:
         raise SystemExit(_USAGE)
     run_dir = Path(argv[0]).resolve()
-    cfg = _load_cfg(run_dir, list(argv[1:]))
+    cfg = _load_cfg(run_dir, flag_overrides(list(argv[1:]), ("--data",), _USAGE))
     run_or_exit(run, run_dir, cfg)
 
 

@@ -453,7 +453,7 @@ load_dir: null
 init_weights: null
 mu_ckpt: null
 wandb_name: null
-log_dir: ${oc.env:VERNIER_RUNS,runs}
+log_dir: ${oc.env:VERNIER_RUNS,null}
 device: null
 k: 3
 region:
