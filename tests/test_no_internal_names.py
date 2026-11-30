@@ -10,7 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 # Written in pieces so that this file passes its own check.
-NAMES = ["w" + "wm", "earth" + "dit", "bea" + "ker", "gan" + "try", "we" + "ka", "dfive"]
+NAMES = ["w" + "wm", "earth" + "dit", "bea" + "ker", "gan" + "try", "we" + "ka", "df" + "ive"]
 PATTERN = re.compile("|".join(NAMES), re.IGNORECASE)
 
 
