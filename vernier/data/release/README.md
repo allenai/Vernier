@@ -87,19 +87,22 @@ the spread–skill ratio (SSR) and member R_pair of the 64-member ensemble. ws i
 | | released store, v1 | 0.843 | 33.76 | 1.277 | 1.560 | | 0.480 / 0.545 / 0.432 |
 | Vernier-Prob | original pipeline | 0.562 | 23.97 | 0.906 | 1.116 | 0.894 / 0.945 / 0.920 | 0.408 / 0.454 / 0.355 |
 | | released store, v1 | 0.562 | 23.99 | 0.906 | 1.110 | 0.879 / 0.937 / 0.931 | 0.415 / 0.464 / 0.369 |
+| | released store, v1.1 | 0.561 | 23.97 | 0.906 | 1.114 | 0.902 / 0.948 / 0.923 | 0.419 / 0.463 / 0.357 |
 | **HRRR domain, 2026 (Table 2)** | | | | | | | |
 | Vernier-Det | original pipeline | 0.732 | – | 1.189 | 1.524 | | 0.623 / 0.666 / 0.443 |
 | | released store, v1 | 0.732 | – | 1.187 | 1.525 | | 0.623 / 0.665 / 0.443 |
 | | released store, v1.1 | 0.734 | – | 1.186 | 1.523 | | 0.622 / 0.666 / 0.445 |
 | Vernier-Prob | original pipeline | 0.465 | 20.23 | 0.832 | 1.076 | 0.986 / 0.976 / 0.933 | 0.605 / 0.626 / 0.411 |
 | | released store, v1 | 0.466 | 20.29 | 0.833 | 1.074 | 0.985 / 0.980 / 0.937 | 0.604 / 0.630 / 0.408 |
+| | released store, v1.1 | 0.465 | 20.23 | 0.832 | 1.073 | 0.993 / 0.981 / 0.926 | 0.605 / 0.632 / 0.416 |
 
 * MAE and fCRPS agree to within 0.6%, except the direction MAE of Vernier-Det with the spectral loss, which is 1.3%
   higher.
 * SSR and R_pair agree to within 0.016.
 * Table 2 reports no direction error for Vernier-Det.
 * The v1 rows were trained before the network removal. The v1.1 rows were trained on v1.1 with this repository's
-  code and scored on the v1.1 test splits; so far Vernier-Det of both tables.
+  code, as the paper's runs were (Vernier-Det, then each Vernier-Prob arm started from it), and scored on the v1.1
+  test splits. Vernier-Det with the spectral loss was not retrained on v1.1.
 
 ## v1.1: station networks removed for licensing
 
