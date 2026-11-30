@@ -34,8 +34,7 @@ from typing import Any
 import torch
 from omegaconf import DictConfig, OmegaConf
 
-# The names used by the code that wrote the old checkpoints.
-_OLD_PACKAGE = "wwm"
+# The model's names in the code that wrote the old checkpoints. Its package name is read from the checkpoint.
 _OLD_MODULE = "earth" + "dit"
 _OLD_CLASS = "Earth" + "DiT"
 
@@ -85,16 +84,28 @@ _KEPT = ("step", "best_mse", "best_metric", "best_score", "val_set_version", "sa
 _RESUME_STATE = ("optim", "train_state")
 
 
-def rename(value: Any) -> Any:
-    """``value`` with the old package, module and class names replaced, in strings and in dict keys."""
+def stored_package(cfg: Any) -> str:
+    """The top-level package a stored config's model target names, or ``""`` when it is this package or absent."""
+    model = cfg.get("model") if isinstance(cfg, dict) else None
+    target = str(model.get("_target_", "")) if isinstance(model, dict) else ""
+    package = target.split(".", 1)[0]
+    return "" if package == "vernier" else package
+
+
+def rename(value: Any, package: str | None = None) -> Any:
+    """``value`` with the old package, module and class names replaced, in strings and in dict keys.
+
+    ``package`` is the old package name; by default the one the stored config's model target names."""
+    if package is None:
+        package = stored_package(value)
     if isinstance(value, str):
-        if value == _OLD_PACKAGE or value.startswith(_OLD_PACKAGE + "."):
-            value = "vernier" + value[len(_OLD_PACKAGE) :]
+        if package and (value == package or value.startswith(package + ".")):
+            value = "vernier" + value[len(package) :]
         return value.replace(_OLD_CLASS, "MSEncoder").replace(_OLD_MODULE, "ms_encoder")
     if isinstance(value, dict):
-        return {rename(k): rename(v) for k, v in value.items()}
+        return {rename(k, package): rename(v, package) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return type(value)(rename(v) for v in value)
+        return type(value)(rename(v, package) for v in value)
     return value
 
 
