@@ -5,8 +5,10 @@ samples with :class:`~vernier.data.release.reader.MaterializedSampleDataset` and
 
     python -m vernier.data.release.verify /path/to/vernier-training_v1.zarr --group spatio_temporal --split train --n 64
 
-Only TRAIN samples can be compared: the stored hash of a val / test sample also covers its HRRR-analysis reference
-(``an_ref``), which this reader does not load. For those splits the tool reads the samples and reports their keys.
+Only TRAIN samples of release v1 can be compared. The stored hash of a val / test sample also covers its HRRR-analysis
+reference (``an_ref``), which this reader does not load, and from release v1.1 on the store ships no hashes at all. In
+those cases the tool reads the samples and reports their keys; the files themselves are checked against the manifest
+(``python -m vernier.data.release.manifest check``).
 """
 
 from __future__ import annotations
@@ -54,7 +56,8 @@ def main(argv: list[str] | None = None) -> int:
 
     ds = open_dataset(a.release, a.split, group=a.group, config=a.config, overrides=a.overrides)
     stop = min(len(ds), a.start + a.n)
-    comparable = a.split == "train"
+    has_hashes = ds.source.has_hashes
+    comparable = a.split == "train" and has_hashes
     n_ok = n_bad = n_dropped = 0
     keys: set[str] = set()
     for i in range(a.start, stop):
@@ -71,7 +74,12 @@ def main(argv: list[str] | None = None) -> int:
         else:
             n_bad += 1
             print(f"MISMATCH sample {i}: {sample_hash(s)} != stored {ds.source.hash(i)}", flush=True)
-    what = "match the stored hash" if comparable else "read (hash not comparable: the stored one covers an_ref)"
+    if comparable:
+        what = "match the stored hash"
+    elif not has_hashes:
+        what = "read (this store ships no per-sample hashes; check its files with vernier.data.release.manifest)"
+    else:
+        what = "read (hash not comparable: the stored one covers an_ref)"
     print(f"{a.group}/{a.split} [{a.start}, {stop}): {n_ok} {what}, {n_bad} mismatch, {n_dropped} dropped draws")
     print(f"keys: {sorted(keys)}")
     return 1 if n_bad else 0

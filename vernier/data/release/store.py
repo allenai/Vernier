@@ -3,7 +3,8 @@
 * ``n``                     number of samples (the loader's index range)
 * ``ok(i)``                 sample ``i`` was kept when the release was built (fixed val / test sets can drop draws)
 * ``attempt(i)``            the deterministic retry that produced sample ``i`` (train; 0 for val / test)
-* ``hash(i)``               blake2b-64 of the model-ready sample recorded when the release was built
+* ``hash(i)``               blake2b-64 of the model-ready sample recorded when the release was built (release v1 only:
+                            ``has_hashes`` is False for a store that ships none)
 * ``query(i)``              the lattice-snapped fetch box ``(x0, x1, y0, y1)`` the static children read
 * ``trace(i)``              the sampling trace (station id, centroid, time window, init, lead)
 * ``child_outputs(i)``      ``{child: raw read}`` of the per-sample children (``None`` when not ``ok``)
@@ -89,7 +90,17 @@ class ReleaseSplit:
     def attempt(self, i: int) -> int:
         return int(self._cell("attempt", i))
 
+    @property
+    def has_hashes(self) -> bool:
+        """False for a store that ships no per-sample hashes (release v1.1 and later)."""
+        return "hash" in self.g
+
     def hash(self, i: int) -> int:
+        if not self.has_hashes:
+            raise KeyError(
+                f"{self.root / self.split}: this store has no per-sample hashes (they are not shipped since release "
+                "v1.1). Check its files with `python -m vernier.data.release.manifest check` instead."
+            )
         return int(self._cell("hash", i))
 
     def query(self, i: int) -> tuple[float, float, float, float]:

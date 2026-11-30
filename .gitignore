@@ -13,3 +13,4 @@ outputs/
 *.log
 .DS_Store
 .env
+.claude/
