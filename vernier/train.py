@@ -528,26 +528,101 @@ def _structure_member_batch(
 
 
 _USAGE = (
-    "vernier.train: missing experiment argument.\n"
-    "Usage: python -m vernier.train <config> [overrides...]\n"
-    "  <config>  a config name under configs/ (e.g. `vernier_det`, `vernier_prob_weather`).\n"
-    "Examples:\n"
-    "  python -m vernier.train vernier_det\n"
-    "  python -m vernier.train vernier_det batch_size=64 logger.mode=wandb\n"
-    "  torchrun --standalone --nproc_per_node=8 -m vernier.train vernier_det run_name=my_det"
+    "Usage: python -m vernier.train <config> --data DIR --out DIR [--wandb-project NAME] [key=value ...]\n"
+    "  <config>           a config name under configs/ (e.g. `vernier_det`, `vernier_prob_weather`)\n"
+    "  --data DIR         the training data, vernier-training_v1.zarr   (or the VERNIER_RELEASE variable)\n"
+    "  --out DIR          where run folders are written                 (or the VERNIER_RUNS variable)\n"
+    "  --wandb-project N  also log to Weights & Biases, after `wandb login` or with WANDB_API_KEY set\n"
+    "  key=value          any config value, e.g. run_name=my_det batch_size=64\n"
+    "The variables can be put in a .env file in the working directory (see .env.example).\n"
+    "Example:\n"
+    "  torchrun --standalone --nproc_per_node=8 -m vernier.train vernier_det \\\n"
+    "      --data /data/vernier-training_v1.zarr --out /scratch/runs run_name=my_det"
 )
+
+# Command-line flags and the config overrides they stand for.
+_PATH_FLAGS = {"--data": ("release.path",), "--out": ("log_dir",)}
+_WANDB_FLAG = "--wandb-project"
+
+
+def _quoted(value: str) -> str:
+    """A value as a quoted Hydra override string, so a path with spaces, commas or ``=`` is taken whole."""
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def flag_overrides(argv: list[str], flags: tuple[str, ...], usage: str) -> list[str]:
+    """Turn ``--data DIR`` / ``--out DIR`` / ``--wandb-project NAME`` (also ``--flag=value``) into config overrides
+    and pass ``key=value`` tokens through. The flag overrides come first, so a later ``key=value`` wins."""
+    from_flags: list[str] = []
+    rest: list[str] = []
+    it = iter(argv)
+    for token in it:
+        if not token.startswith("--"):
+            rest.append(token)
+            continue
+        if token in ("--help", "-h"):
+            raise SystemExit(usage)
+        name, eq, value = token.partition("=")
+        if name not in flags:
+            raise SystemExit(f"unknown option {name}\n{usage}")
+        if not eq:
+            value = next(it, "")
+        if not value or value.startswith("--"):
+            raise SystemExit(f"{name} needs a value\n{usage}")
+        if name == _WANDB_FLAG:
+            from_flags += ["logger.mode=wandb", f"logger.project={_quoted(value)}"]
+        else:
+            from_flags += [f"{key}={_quoted(value)}" for key in _PATH_FLAGS[name]]
+    return from_flags + rest
 
 
 def _parse_argv(argv: list[str]) -> tuple[str, list[str]]:
-    """Split argv into ``(config_name, overrides)``. The first positional
-    argument is the experiment / master-config name (required); every
-    subsequent token is forwarded verbatim as a Hydra override."""
-    if not argv:
+    """Split argv into ``(config_name, overrides)``. The first positional argument is the config name (required);
+    the flags become overrides (:func:`flag_overrides`) and every ``key=value`` token is a Hydra override."""
+    if not argv or argv[0] in ("--help", "-h"):
         raise SystemExit(_USAGE)
     config_name = argv[0]
     if config_name.startswith("-") or "=" in config_name:
-        raise SystemExit(f"vernier.train: first argument must be an experiment name, got {config_name!r}.\n{_USAGE}")
-    return config_name, list(argv[1:])
+        raise SystemExit(f"vernier.train: the first argument must be a config name, got {config_name!r}.\n{_USAGE}")
+    return config_name, flag_overrides(list(argv[1:]), (*_PATH_FLAGS, _WANDB_FLAG), _USAGE)
+
+
+def check_run_paths(cfg: DictConfig) -> None:
+    """Stop before anything is built when the data path or the output folder is missing. Neither has a default: a
+    run must not write its checkpoints to wherever it happened to be started."""
+    missing = []
+    data = OmegaConf.select(cfg, "release.path")
+    if not data:
+        missing.append("the training data:  --data /path/to/vernier-training_v1.zarr   (or VERNIER_RELEASE)")
+    if not cfg.get("log_dir") and not cfg.get("load_dir"):
+        missing.append("the output folder:  --out /path/for/run/folders                (or VERNIER_RUNS)")
+    if missing:
+        raise SystemExit("vernier.train needs\n  " + "\n  ".join(missing) + f"\n\n{_USAGE}")
+    if not Path(str(data)).is_dir():
+        raise SystemExit(f"the training data folder does not exist: {data}\nSee docs/data.md for the download command.")
+
+
+def check_wandb_login(cfg: DictConfig) -> None:
+    """With W&B logging on, stop now when no login can be found, so that a job does not wait at a prompt."""
+    logger = cfg.get("logger") or {}
+    if str(logger.get("mode")) != "wandb" or str(logger.get("wandb_mode", "online")) != "online":
+        return
+    if os.environ.get("WANDB_API_KEY"):
+        return
+    import netrc
+    from urllib.parse import urlparse
+
+    host = urlparse(os.environ.get("WANDB_BASE_URL", "https://api.wandb.ai")).hostname or "api.wandb.ai"
+    try:
+        if netrc.netrc(os.environ.get("NETRC") or None).authenticators(host):
+            return
+    except (OSError, netrc.NetrcParseError):
+        pass
+    raise SystemExit(
+        "Weights & Biases logging is on (--wandb-project or logger.mode=wandb) but no login was found.\n"
+        "Run `wandb login` once on this machine, or set WANDB_API_KEY in the environment or in a .env file.\n"
+        "Do not pass the key on the command line. Without --wandb-project, metrics go to the run folder only."
+    )
 
 
 _SPLITS = ("train", "val", "test")
@@ -887,6 +962,8 @@ def ema_weights(raw_model, ema):
 def main() -> None:
     config_name, overrides = _parse_argv(sys.argv[1:])
     cfg = load_cfg(overrides, config_name=config_name)
+    check_run_paths(cfg)
+    check_wandb_login(cfg)
     run_or_exit(run, cfg)
 
 

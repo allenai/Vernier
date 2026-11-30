@@ -9,6 +9,7 @@ The terrain elevation helpers are here because the prior and the terrain strata 
 from __future__ import annotations
 
 import dataclasses
+from pathlib import Path
 from typing import Any, cast
 
 import torch
@@ -142,7 +143,11 @@ def load_alpha_net(path: str, pcfg: Any, device: torch.device | str = "cpu") -> 
     is read from the weights and the init alpha (unused once loaded) from ``pcfg.proj3d_alpha``."""
     from vernier.physics.alpha_net import AlphaNet
 
-    sd = torch.load(path, map_location="cpu", weights_only=True)
+    file = Path(path)
+    if not file.is_absolute() and not file.exists():
+        # the configs name it relative to the repository root; training may be started from anywhere
+        file = Path(__file__).resolve().parent.parent / file
+    sd = torch.load(file, map_location="cpu", weights_only=True)
     a0 = float(pcfg.proj3d_alpha)
     anet = AlphaNet(hidden=int(sd["net.0.weight"].shape[0]), init_alpha=a0 if 0.2 < a0 < 5.0 else 1.0)
     anet.load_state_dict(sd)

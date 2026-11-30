@@ -23,11 +23,17 @@ uv sync            # exact versions from uv.lock; or: pip install -e .
 
 ## Data
 
-The release store is opened as a directory on a file system:
+The release store is opened as a directory on a file system. The trainer must be told where it is and where to write
+its run folders; neither has a default:
 
-```bash
-export VERNIER_RELEASE=/data/vernier-training_v1.zarr
-```
+| | Argument | Or the variable |
+|---|---|---|
+| the training data | `--data /data/vernier-training_v1.zarr` | `VERNIER_RELEASE` |
+| the output folder | `--out /scratch/runs` | `VERNIER_RUNS` |
+
+The argument wins over the variable. The variables can be set in the environment (the job script, the container) or in
+a `.env` file in the directory training is started from; copy `.env.example`. The examples below assume the two
+variables are set.
 
 A local disk or a network file system works. Object stores (S3, GCS) are not supported. Training reads the samples
 in order, so sequential read throughput is what matters.
@@ -46,9 +52,15 @@ Several GPUs on one node:
 torchrun --standalone --nproc_per_node=8 -m vernier.train vernier_det run_name=my_det
 ```
 
-Runs are written to `runs/<run_name>_<timestamp>/` (set `VERNIER_RUNS` for another root). Metrics are printed and
-appended to `stats.jsonl` in the run folder. To also log to Weights & Biases, add
-`logger.mode=wandb logger.entity=<your team>`.
+Runs are written to `<output folder>/<run_name>_<timestamp>/`. Metrics are printed and appended to `stats.jsonl` in
+the run folder.
+
+### Weights & Biases
+
+Optional. Log in once with `wandb login`, or set `WANDB_API_KEY` in the environment or in `.env`; then add
+`--wandb-project <name>` (and `logger.entity=<your team>`, or `WANDB_ENTITY`). The trainer checks for the login before
+it starts and stops with a message when there is none. Never pass the key on the command line: it would show in the
+process list and the shell history.
 
 ### Batch size and precision
 
@@ -69,7 +81,7 @@ A run resumes from its last checkpoint when it is started again in the same run 
 
 ```bash
 # 1. Name the folder.
-python -m vernier.train vernier_det load_dir=runs/my_det_20260101_000000
+python -m vernier.train vernier_det load_dir=/scratch/runs/my_det_20260101_000000
 
 # 2. Fix the folder suffix once, so every restart of the job builds the same folder name.
 export VERNIER_RUN_TS=$(date -u +%Y%m%d_%H%M%S)
@@ -112,6 +124,7 @@ Or lower `trainer.num_workers`, `trainer.prefetch_factor`, `val.num_workers` and
 #SBATCH --requeue
 
 export VERNIER_RELEASE=/data/vernier-training_v1.zarr
+export VERNIER_RUNS=/scratch/runs
 export VERNIER_RUN_TS=job$SLURM_JOB_ID   # the same after a requeue, so the run resumes
 torchrun --standalone --nproc_per_node=8 -m vernier.train vernier_det run_name=my_det
 ```
@@ -119,5 +132,12 @@ torchrun --standalone --nproc_per_node=8 -m vernier.train vernier_det run_name=m
 ## Evaluate
 
 ```bash
-python -m vernier.validate runs/<run> val.rescore=final.pt val.n_samples=50000
+python -m vernier.validate /scratch/runs/<run> val.rescore=final.pt val.n_samples=50000
+```
+
+The run's saved config names the data folder of the machine it was trained on; add `--data <folder>` when the store
+is somewhere else:
+
+```bash
+python -m vernier.validate /scratch/runs/<run> --data /data/vernier-training_v1.zarr val.rescore=final.pt
 ```
