@@ -1,0 +1,43 @@
+# @package _global_
+# Baseline "CorrDiff". A flow-matching U-Net around the physics prior: the prior is the mean, and the
+# U-Net generates the residual to the station observations from noise. Members are sampled with 50
+# Euler steps. Same inputs and prior as Vernier-Det; no derived wind-speed or direction terms and no
+# spectral loss.
+defaults:
+  - /vernier_det
+  - _self_
+objective: fm
+regression_loss: l1
+prior:
+  as_mean: true
+unet:  # replaces the model section; the inputs and the time embeddings are kept
+  model_channels: 96
+  channel_mult: [1, 2, 2, 4]
+  num_res_blocks: 2
+  num_heads: 8
+  head: fine
+  cond_upsample_mode: ${cond_upsample_mode}
+  exclude_inputs: []
+phys_head:
+  spec_weight: 0.0
+loss_weights: null
+derived:
+  enabled: false
+  variables: null
+lr: 0.0001
+batch_size: 180
+trainer:
+  max_steps: 8000
+val_every: 500
+val_schedule: null
+val:
+  nfe: 50
+  n_samples: 1000
+  sampler_alpha: 0.5
+  inline: true
+  viz_frames: [0]
+  viz_from_eval_set: true
+checkpoint_selection:
+  prob:
+    metrics: auto
+    baselines: auto

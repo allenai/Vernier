@@ -28,8 +28,38 @@ UNET = {
     "trainer.max_steps": 8000,
     "val_schedule": [[1000, 200], [4000, 400], [None, 500]],
 }
+CORRDIFF = {
+    "objective": "fm",
+    "regression_loss": "l1",
+    "prior.as_mean": True,
+    "unet.model_channels": 96,
+    "unet.channel_mult": [1, 2, 2, 4],
+    "unet.num_res_blocks": 2,
+    "unet.num_heads": 8,
+    "unet.head": "fine",
+    "unet.cond_upsample_mode": "${cond_upsample_mode}",
+    "unet.exclude_inputs": [],
+    "phys_head.spec_weight": 0.0,
+    "loss_weights": None,
+    "derived.enabled": False,
+    "derived.variables": None,
+    "lr": 0.0001,
+    "batch_size": 180,
+    "trainer.max_steps": 8000,
+    "val_every": 500,
+    "val_schedule": None,
+    "val.nfe": 50,
+    "val.n_samples": 1000,
+    "val.sampler_alpha": 0.5,
+    "val.inline": True,
+    "val.viz_frames": [0],
+    "val.viz_from_eval_set": True,
+    "checkpoint_selection.prob.metrics": "auto",
+    "checkpoint_selection.prob.baselines": "auto",
+}
 # config -> every setting outside the model section that differs from vernier_det
 ROWS: dict[str, dict] = {
+    "corrdiff": CORRDIFF,
     "unet": UNET,
     "unet_hrrr_only": {
         **UNET,
@@ -53,6 +83,8 @@ def test_only_the_named_settings_differ_from_vernier_det(name):
         for k in set(ref) | set(cur)
         if not k.startswith("model.") and ref.get(k, ABSENT) != cur.get(k, ABSENT)
     }
+    if ROWS[name].get("loss_weights", ABSENT) is None:  # the whole block is replaced by null
+        changed = {k: v for k, v in changed.items() if not k.startswith("loss_weights.")}
     assert changed == ROWS[name]
 
 
@@ -62,5 +94,7 @@ def test_the_model_is_the_unet_with_the_named_inputs(name):
     assert set(cfg.model) == {"_target_", "inputs", "output_channels", "adaln_embedder", *cfg.unet}
     model = instantiate(cfg.model)
     assert isinstance(model, SongUNetFM)
-    assert "bg" in model.input_configs  # the interpolated HRRR fields, added by phys_head.bg_input
+    # the regression U-Nets read the interpolated HRRR fields (phys_head.bg_input); the flow-matching one reads
+    # the prior mean it generates around
+    assert ("pmean" if name == "corrdiff" else "bg") in model.input_configs
     assert list(cfg.model.exclude_inputs) == ROWS[name]["unet.exclude_inputs"]
