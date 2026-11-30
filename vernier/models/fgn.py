@@ -1,5 +1,6 @@
 """Probabilistic variant of :class:`MSEncoder`: one low-rank noise draw per ensemble member,
-injected through per-block AdaLN, plus member dropout."""
+injected through per-block AdaLN, plus member dropout. Either source of spread can be switched
+off (``fgn.noise_enabled: false``: member dropout only; ``fgn.dropout.p: 0``: noise only)."""
 
 from __future__ import annotations
 
@@ -46,7 +47,6 @@ class FGNAdaLNModulation(nn.Module):
 # ``fgn`` options with a single supported value (None: accepted, no effect); see check_fixed_options.
 _FIXED_FGN_OPTIONS: dict[str, tuple | None] = {
     "deterministic": (False,),
-    "noise_enabled": (True, None),
     "pert": ("backbone",),
     "branch_depth": (None,),
     "injection": ("spatial_adaln",),
@@ -73,6 +73,11 @@ class FGNMSEncoder(MSEncoder):
 
     ``fgn.dropout`` configures member dropout in the feed-forwards (:mod:`.member_dropout`).
     The forward returns member-major ``(K, B, ...)`` ensembles.
+
+    ``fgn.noise_enabled: false`` builds no noise path: no latent projections, no per-block
+    heads (the state dict has the plain :class:`MSEncoder` keys), no ``fgn_rank``, and the
+    members differ through member dropout alone. ``rank`` / ``mode`` / ``surface_source`` are
+    then not read.
     """
 
     def __init__(self, *args, fgn: Mapping[str, Any], **kwargs) -> None:
@@ -83,12 +88,19 @@ class FGNMSEncoder(MSEncoder):
         mode = str(fgn.pop("mode", "spatial"))
         surface_source = fgn.pop("surface_source", None)
         pyramid = fgn.pop("pyramid", None)
+        noise = fgn.pop("noise_enabled", None)
+        if noise is not None and not isinstance(noise, bool):
+            raise ValueError(f"fgn.noise_enabled must be true, false or null, got {noise!r}")
         check_fixed_options("fgn", fgn, _FIXED_FGN_OPTIONS)
         if pyramid is not None and bool(pyramid.get("enabled", False)):
             raise ValueError("fgn.pyramid.enabled=true is not supported")
         self.configure_dropout(dropout)
         if self.dropout_config.p > 0 and float(kwargs.get("attn_drop", 0.0)) != 0:
             raise ValueError("Member dropout requires attn_drop=0 so all masks follow its policy")
+        self.fgn_ensemble = True
+        self.fgn_noise_enabled = True if noise is None else noise
+        if not self.fgn_noise_enabled:
+            return
         if rank < 1:
             raise ValueError(f"fgn.rank must be positive, got {rank}")
         if (mode, surface_source) not in (("spatial", "hrrr"), ("fgn", None)):
@@ -236,16 +248,20 @@ class FGNMSEncoder(MSEncoder):
         z = data_inputs.pop("z", None)
         if z is not None and not torch.is_tensor(z):
             raise TypeError(f"z must be a Tensor or None, got {type(z).__name__}")
+        if z is not None and not self.fgn_noise_enabled:
+            raise ValueError("explicit z requires fgn.noise_enabled=true")
         if num_members < 1:
             raise ValueError(f"num_members must be positive, got {num_members}")
         state = self.encode_tokens(xt, t, metadata, token_masks, **data_inputs)
         context = dropout_context or MemberContext(num_members, state.batch_size)
         if (context.members, context.batch) != (num_members, state.batch_size):
             raise ValueError("dropout context must match the requested (K,B) layout")
-        latent = self._member_latents(state, num_members, z)
+        condition = None
+        if self.fgn_noise_enabled:
+            condition = self._noise_condition(state, self._member_latents(state, num_members, z))
         ensemble_state = replace(
             self._repeat_state(state, num_members),
-            spatial_condition=self._noise_condition(state, latent),
+            spatial_condition=condition,
             dropout_context=context,
         )
         outputs = self.decode_tokens(self.run_backbone(ensemble_state), ensemble_state)

@@ -13,12 +13,15 @@ def noise_enabled(fgn) -> bool:
 
 def model_ensemble_enabled(model) -> bool:
     """True for a model whose forward returns member-major ``(K, B, ...)`` ensembles (FGNMSEncoder)."""
-    return hasattr(getattr(model, "module", model), "fgn_rank")
+    model = getattr(model, "module", model)
+    return bool(getattr(model, "fgn_ensemble", hasattr(model, "fgn_rank")))
 
 
 def model_noise_enabled(model) -> bool:
-    """True for a model that takes member latents ``z`` (every ensemble model does)."""
-    return model_ensemble_enabled(model)
+    """True for an ensemble model that takes member latents ``z`` (``fgn.noise_enabled``); a
+    dropout-only ensemble has no latents and no ``fgn_rank``."""
+    model = getattr(model, "module", model)
+    return model_ensemble_enabled(model) and bool(getattr(model, "fgn_noise_enabled", hasattr(model, "fgn_rank")))
 
 
 def evaluation_dropout_context(model, indices, seed: int, members: int, device):
