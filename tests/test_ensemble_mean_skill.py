@@ -46,7 +46,7 @@ def test_forecast_mean_skill_matches_masked_reference_and_unequal_batch_pooling(
         expected = float(1 - num[:, i][m].sum() / den[:, i][m].sum())
         assert out[f"val_ens_mean/{vn}/skill/fc"] == pytest.approx(expected, abs=1e-6)
     assert out["val_ens_mean/skill/fc"] != pytest.approx(out["val/skill/fc"])
-    assert "val_ens_mean/skill/an" not in out  # no analysis baseline in this forecast pass
+    assert "val_ens_mean/skill/an" not in out  # a forecast pass labels its skill fc only
     assert not any("_mse_cond" in key or key.startswith("val/hrrr/") for key in out)
 
     batches = [

@@ -212,7 +212,7 @@ _PHYS_UNITS: dict[str, str] = {
 }
 
 # Min field size (px) for the perceptual/image metrics. LPIPS (AlexNet) and SSIM
-# downsample, collapsing to 0×0 on tiny fields (e.g. the 9px forecast→analysis target)
+# downsample, collapsing to 0×0 on tiny fields (e.g. a 9px target)
 # → a hard crash. Below this, eval skips PSNR/SSIM/LPIPS; pooled MSE/MAE/skill + the
 # phys metrics still run. Fields ≥ this (e.g. 256px super-res) compute them as usual.
 _IMG_METRIC_MIN_PX = 64
@@ -922,14 +922,14 @@ def _lead_series(
     rows: list[dict], split: str = "val"
 ) -> tuple[list[int], dict[tuple[str, str], dict[tuple[int, int], float]]]:
     """Parse per-pass jsonl-style rows into ``(steps, {(var, metric): {(step_i, bucket_i): v}})``
-    for the ``<split>_lead_time`` namespace. Metrics: mae, crps, skill_fc, skill_an (legacy
+    for the ``<split>_lead_time`` namespace. Metrics: mae, crps, skill_fc (legacy
     plain ``skill`` rows map to skill_fc — they were vs the forecast baseline). Duplicate
     steps keep the LAST row (re-validation)."""
     import re
 
     # phys_mae is the public error metric (PHYSICAL units); plain mae (pre-phys, z-space
     # rows) is deliberately NOT parsed — mixing units in one panel lies.
-    key_re = re.compile(rf"^{split}_lead_time_(.+?)_(phys_mae|skill_an|skill_fc|skill)_(L\d{{2}}-\d{{2}})$")
+    key_re = re.compile(rf"^{split}_lead_time_(.+?)_(phys_mae|skill_fc|skill)_(L\d{{2}}-\d{{2}})$")
     # crps moved OUT of {split}_lead_time/<var>/phys/ into {split}_ens_lead_time/<var>/
     # (the val_ens/ rename) — matched separately (both the NEW
     # shape and the OLD pre-rename phys_crps shape) and folded into the SAME "phys/crps"
@@ -945,9 +945,7 @@ def _lead_series(
     for si, st in enumerate(steps):
         for k, v in by_step[st].items():
             m = key_re.match(k)
-            if m and not k.startswith(
-                (f"{split}_lead_time_hrrr_", f"{split}_lead_time_an_ref_", f"{split}_lead_time_mu_")
-            ):
+            if m and not k.startswith((f"{split}_lead_time_hrrr_", f"{split}_lead_time_mu_")):
                 vn, metric, lab = m.groups()
                 if metric == "skill":  # pre-split rows: plain skill was vs the forecast baseline
                     metric = "skill_fc"
@@ -962,15 +960,13 @@ def _lead_series(
 
 
 def _lead_panels(series: dict) -> dict[tuple[str, str], list[tuple[str, str, dict]]]:
-    """Group (var, metric) series into panels: mae/crps stand alone; the two skills share
-    ONE ``skill`` panel per var — **fc dashed, an solid** — so the baselines compare in
-    place. Returns ``{(var, panel): [(legend_suffix, dash, grid), ...]}``."""
+    """Group (var, metric) series into panels: mae/crps stand alone; the skill vs the forecast
+    baseline goes to the ``skill`` panel of its var (dashed, legend suffix ``fc``).
+    Returns ``{(var, panel): [(legend_suffix, dash, grid), ...]}``."""
     panels: dict[tuple[str, str], list[tuple[str, str, dict]]] = {}
     for (vn, metric), grid in sorted(series.items()):
         if metric == "skill_fc":
             panels.setdefault((vn, "skill"), []).append(("fc", "dash", grid))
-        elif metric == "skill_an":
-            panels.setdefault((vn, "skill"), []).append(("an", "solid", grid))
         else:
             panels.setdefault((vn, metric), []).append(("", "solid", grid))
     return panels
@@ -979,8 +975,8 @@ def _lead_panels(series: dict) -> dict[tuple[str, str], list[tuple[str, str, dic
 def lead_profile_lines(rows: list[dict], split: str = "test") -> list[tuple[str, Any]]:
     """Single-pass compressed view (the TEST pass): one plotly 2-D chart per (var, metric)
     with the metric PROFILE vs lead (x = bucket midpoints) — one line per step in ``rows``
-    (the test pass has exactly one). The two skills share ONE ``skill_vs_lead`` chart
-    (fc dashed / an solid). Keyed ``<split>_lead_time/<var>/<metric>_vs_lead``."""
+    (the test pass has exactly one). The skill vs the forecast baseline is the dashed
+    ``skill_vs_lead`` chart. Keyed ``<split>_lead_time/<var>/<metric>_vs_lead``."""
     steps, series = _lead_series(rows, split=split)
     if not series:
         return []
@@ -1007,7 +1003,7 @@ def lead_profile_lines(rows: list[dict], split: str = "test") -> list[tuple[str,
                         )
                     )
         fig.update_layout(
-            title=f"{vn} · {panel} vs lead" + (" (fc dashed / an solid)" if panel == "skill" else ""),
+            title=f"{vn} · {panel} vs lead",
             xaxis=dict(title="lead (h)", tickvals=list(_LEAD_MIDS), ticktext=list(_LEAD_LABELS)),
             yaxis_title=panel,
             margin=dict(l=0, r=0, t=40, b=0),
@@ -1020,8 +1016,7 @@ def lead_step_lines(rows: list[dict], split: str = "val") -> list[tuple[str, Any
     """The COMPRESSED 2-D view of the per-pass history: one plotly line chart per (var,
     metric) with a line per lead bucket (x = training step), keyed
     ``<split>_lead_time/<var>/<metric>_by_lead``. Buckets are color-graded short→long lead.
-    The two skills share ONE ``skill_by_lead`` chart — **fc dashed, an solid**, same bucket
-    color — so the fc−an gap at a bucket reads as the forecast's own degradation there."""
+    The skill vs the forecast baseline is the dashed ``skill_by_lead`` chart."""
     steps, series = _lead_series(rows, split=split)
     if not series:
         return []
@@ -1049,7 +1044,7 @@ def lead_step_lines(rows: list[dict], split: str = "val") -> list[tuple[str, Any
                     )
                 )
         fig.update_layout(
-            title=f"{vn} · {panel} by lead" + (" (fc dashed / an solid)" if panel == "skill" else ""),
+            title=f"{vn} · {panel} by lead",
             xaxis_title="training step",
             yaxis_title=panel,
             legend_title="lead",
@@ -1062,7 +1057,7 @@ def lead_step_lines(rows: list[dict], split: str = "val") -> list[tuple[str, Any
 def is_lead_bucket_key(k: str) -> bool:
     """True for the per-bucket lead scalars (``{val,test}_lead_time/<var>/mae/<Lxx-yy>``,
     ``{val,test}_ens_lead_time/<var>/crps/<Lxx-yy>`` — crps moved here with the
-    val_ens/ rename — and ``{val,test}_leadtime_{an,fc}/<var>/skill/<Lxx-yy>``) — kept in
+    val_ens/ rename — and ``{val,test}_lead_time/<var>/skill_fc/<Lxx-yy>``) — kept in
     the payload (console + val_stats.jsonl history, which feeds the by-lead panels) but
     EXCLUDED from the wandb scalar log to avoid 6-panels-per-var×metric clutter."""
     return k.startswith(("val_lead", "test_lead", "val_ens_lead", "test_ens_lead")) and k.rsplit("/", 1)[-1].startswith(
@@ -1257,7 +1252,7 @@ def eval_sample_metrics(
     def _to_phys(t: torch.Tensor, hrrr: torch.Tensor | None) -> torch.Tensor:
         """PHYSICAL absolute units (K, m/s), independent of the `denormalize` eval-space
         flag — for the val/<var>/phys/* metrics. Works for residual (+background),
-        mean_residual (+μ̃ or the frozen μ), or absolute targets, station or analysis."""
+        mean_residual (+μ̃ or the frozen μ), or absolute targets."""
         bg, bg_z = _bg(hrrr)
         if resid_like and de_residualize and bg is not None:
             return residual_to_absolute(
@@ -1365,7 +1360,7 @@ def eval_sample_metrics(
     def _accum_lead(tag: str, pred: torch.Tensor, obs: torch.Tensor, mask, *, phys: bool = False) -> None:
         """Per-var sums pooled per lead BUCKET (`/<Lxx-yy>`). Default (eval-space) call
         accumulates MSE only — internal skill fuel under `val_lead_time/{tag}<var>/mse/`
-        (tag '' = model, 'hrrr/'/'an_ref/' = baselines; popped in _combine). ``phys=True``
+        (tag '' = model, 'hrrr/' = the baseline; popped in _combine). ``phys=True``
         (PHYSICAL tensors, K / m/s) emits the public `val_lead_time/<var>/phys/mae/` keys."""
         if lt_lb is None:
             return
@@ -1896,25 +1891,6 @@ def eval_sample_metrics(
             # like the model — _combine derives val/<var>/prior/skill vs the same HRRR
             # baseline, so the model's skill curve reads directly against physics-alone.
             _accum_pointwise("val/prior/", _prior_view(_to_eval_space, _rp.float(), hrrr), obs_e, mask, with_bias=False)
-        # Analysis baseline — UNIFIED source across joint_mean.target modes, so
-        # skill/an is CONSTRUCTED IDENTICALLY: target=stations runs carry the
-        # validator-injected read-only `an_ref` child; target=analysis runs carry no
-        # an_ref (duplicate-reader guard) and reconstruct the same field from the
-        # shipped TRUE Δ (an = fc + s_an·Δ_true via mean_correct). Either way the
-        # baseline is the analysis in the hrrr z-space + a plane-validity mask —
-        # missing frames are EXCLUDED from every an-relative pooling and counted
-        # under diag/an_missing_frac.
-        an_src = an_ok = None
-        base_an = mask_an = None
-        if an_ok is not None:
-            _add("diag/an_missing_frac", float((~an_ok).sum()), float(an_ok.numel()))
-        # the analysis reference in physical units, likewise once per batch
-        an_raw_p = _bg_phys(an_src, hw_g) if an_src is not None else None
-        if an_raw_p is not None:
-            base_an = _phys_to_eval(an_raw_p)
-            mask_an = mask if an_ok is None else (an_ok if mask is None else mask.bool() & an_ok)
-            _accum_pointwise("val/an_ref/", base_an, obs_e, mask_an, with_bias=False)
-            _accum_lead("an_ref/", base_an, obs_e, mask_an)
         # Per-variable PHYSICAL-unit MSE/MAE (K, m/s) — interpretable, mode/target-agnostic.
         obs_phys = _to_phys(x1.float(), hrrr)  # station obs, absolute units (reused by the sims baseline)
         gen_phys = _to_phys(gen.float(), hrrr)  # reused by the structure-function diagnostic
@@ -1979,18 +1955,12 @@ def eval_sample_metrics(
         if not resid_like or (de_residualize and _bg(hrrr)[0] is not None):
             from vernier.derived_metrics import derived_metric_sums
 
-            bg_d = bg_raw_p
-            an_d = an_raw_p
-            if an_d is None and ph_spec is not None and ph_spec.get("cond_tag") == "an":
-                an_d = bg_d
             dsums, dhist = derived_metric_sums(
                 (_to_phys(mg[primary].float(), hrrr) for mg in member_gens) if do_crps else [gen_phys],
                 obs_phys,
                 mask,
                 recon_vars,
-                background=bg_d,
-                analysis=an_d,
-                analysis_mask=mask_an,
+                background=bg_raw_p,
                 prior=_prior_view(_to_phys, _rp.float(), hrrr) if _rp is not None else None,
                 wf_reference=ph_spec is not None and getattr(ph_spec["head"], "solver_mode", None) == "fsmom2",
                 deterministic=regression and not (fgn_regression or external_ens),
@@ -2053,7 +2023,7 @@ def eval_sample_metrics(
                 del mem_phys
 
             # Score the mean against the raw conditioner, using the same eval
-            # space and station mask as val/skill/{fc,an}. Reuse its existing
+            # space and station mask as val/skill/<cond_tag>. Reuse its existing
             # baseline sums; physical RMSE cannot replace this pooled z-space MSE.
             if base_e is not None:
                 if base_e.shape == ens_mean_eval.shape:
@@ -2067,26 +2037,6 @@ def eval_sample_metrics(
                     mi = mask[:, i : i + 1] if per_var_mask else mask
                     se, _ae, _e, cnt = masked_error_sums(ens_mean_eval[:, i : i + 1], obs_e[:, i : i + 1], mi)
                     _add(f"val_ens_mean/{vn}/_mse_cond", se, cnt)
-
-            # Analysis-conditioned physics-mean runs use the conditioner itself as
-            # the analysis baseline; forecast-conditioned runs carry a separate
-            # an_ref child. Match the established val/* skill/an provenance.
-            ens_an = base_an
-            ens_an_mask = mask_an
-            if ens_an is None and ph_spec is not None and ph_spec.get("cond_tag") == "an":
-                ens_an, ens_an_mask = base_e, mask
-            if ens_an is not None and ens_an_mask is not None:
-                se, _ae, _e, cnt = masked_error_sums(ens_mean_eval, obs_e, ens_an_mask)
-                se_an, _ae, _e, cnt_an = masked_error_sums(ens_an, obs_e, ens_an_mask)
-                _add("val_ens_mean/_mse_ao", se, cnt)
-                _add("val_ens_mean/_mse_an", se_an, cnt_an)
-                pvm_an = ens_an_mask.shape[1] == ens_mean_eval.shape[1]
-                for i, vn in enumerate(recon_vars):
-                    mi = ens_an_mask[:, i : i + 1] if pvm_an else ens_an_mask
-                    se, _ae, _e, cnt = masked_error_sums(ens_mean_eval[:, i : i + 1], obs_e[:, i : i + 1], mi)
-                    se_an, _ae, _e, cnt_an = masked_error_sums(ens_an[:, i : i + 1], obs_e[:, i : i + 1], mi)
-                    _add(f"val_ens_mean/{vn}/_mse_ao", se, cnt)
-                    _add(f"val_ens_mean/{vn}/_mse_an", se_an, cnt_an)
 
         # Full-field physical fine-band energy, including station pixels. The
         # deterministic product uses val/*; ensemble means retain val_ens_mean/*.
@@ -2375,10 +2325,9 @@ def eval_sample_metrics(
         # deterministic mean product (joint: U(μ̃) from the co-trained head; frozen:
         # the mu_ckpt regressor's μ — the former val/*/skill_mu family) and the
         # composed sample are BOTH scored against STATION OBS in PHYSICAL units as
-        # val_mean/* and val_fm/* — mae per var plus skill vs the raw-forecast AND
-        # analysis baselines (`_mse*` fuels; _combine derives skill/{fc,an} + the
-        # cross-variable mean and pops them). The an ratios pool ONLY analysis-valid
-        # cells (numerator and denominator share the mask).
+        # val_mean/* and val_fm/* — mae per var plus skill vs the raw-forecast
+        # baseline (`_mse*` fuels; _combine derives skill/fc + the cross-variable
+        # mean and pops them).
         hw_e = (int(gen.shape[-2]), int(gen.shape[-1]))
         # Physics-prior dense PHYSICAL wind field for the structure-function diagnostic,
         # mapped into recon-var channels via the SAME de-residualization as gen_phys (gen's
@@ -2451,7 +2400,7 @@ def eval_sample_metrics(
             return t
 
         # val.mean_psd: the set-mean radial PSD of the model, the prior (target grid) and the coarse hrrr
-        # conditioner / analysis reference (NATIVE spacing, so their curves stop at the coarse Nyquist). The model
+        # conditioner (NATIVE spacing, so its curve stops at the coarse Nyquist). The model
         # curve is the generated field on a deterministic run and the K-member ENSEMBLE MEAN field under
         # val.crps_members=K (the mean, not member 0, for probabilistic checkpoints).
         if _psd_acc is not None:
@@ -2476,12 +2425,6 @@ def eval_sample_metrics(
                     list(recon_vars),
                     _bg_res,
                 )
-            if an_src is not None and _ctag != "an":  # under conditioner=hrrr_an the conditioner IS the analysis
-                _an_p = _last_frame(_denorm(an_src.float(), bg_stats_name, recon_vars, dim=1))
-                if an_ok is not None:  # drop tiles with a missing analysis plane (diag/an_missing_frac)
-                    _an_p = _an_p[_last_frame(an_ok).flatten(1).all(1)]
-                if _an_p.shape[0] > 0:
-                    _psd_acc.add("hrrr_an", _an_p, list(recon_vars), _bg_res)
         if _exp_pts is not None:
             # val.station_export rows: the SAME fields the structure function pairs (obs, gen = member 0 / the det,
             # HRRR at the cell as val/struct's hrrr, the prior as val/struct's prior), plus the ensemble mean and the
@@ -2861,7 +2804,7 @@ def _combine_val_metrics(
     the raw stream ``(num, count)`` pairs so distributed validation can form the
     exact same global loss. Image metrics (``img``) remain batch-count-weighted means.
     Skill (overall + per-var) is derived from the pooled MSEs and is ALWAYS
-    baseline-explicit — ``skill/fc`` and ``skill/an``, never a bare ``skill``. Must be
+    baseline-explicit — ``skill/<cond_tag>``, never a bare ``skill``. Must be
     called by ALL ranks when ``distribute`` (it runs collectives).
 
     ``emit_stations`` (caller-owned latch — see ``_sample_validation``): when true and
@@ -2979,14 +2922,10 @@ def _combine_val_metrics(
         - {"hrrr", "sims", "mu", "prior", "skin_t"}  # skin_t is aux-only (ECOSTRESS-supervised, no station skill)
     )
     # SKILL IS ALWAYS BASELINE-EXPLICIT. There is no bare `val/skill`: a skill score is
-    # meaningless without naming what it is measured against, and this task has two very
-    # different baselines —
+    # meaningless without naming what it is measured against —
     #   /<cond_tag>  vs the hrrr CONDITIONER background: 'fc' (the lead-L forecast) or
-    #        'an' (an analysis-conditioned run — hrrr_cond_tag names it), so a
-    #        conditioner=hrrr_an run logs its background skill under skill/an and stays
-    #        comparable with forecast runs' skill/an. Old bare `skill` == `skill/fc`.
-    #   /an  vs the HRRR ANALYSIS at the same valid time via the `an_ref` child —
-    #        forecast-mode only (an analysis run's background IS the analysis).
+    #        'an' (an analysis-conditioned run — hrrr_cond_tag names it).
+    #        Old bare `skill` == `skill/fc`.
     _skill("val/mse", "val/hrrr/mse", f"val/skill/{cond_tag}")
     for vn in var_names:
         _skill(f"val/{vn}/mse", f"val/hrrr/{vn}/mse", f"val/{vn}/skill/{cond_tag}")
@@ -3014,7 +2953,6 @@ def _combine_val_metrics(
     # AGGREGATED ONLY: the per-variable prior skills were noise against the one number
     # anybody reads off them.
     _skill("val/prior/mse", "val/hrrr/mse", f"val/prior/skill/{cond_tag}")
-    _skill("val/prior/mse", "val/an_ref/mse", "val/prior/skill/an")
     # MODEL skill vs the SOLVED CONDITIONER PHYSICS baseline (the zero-residual calibrated
     # field — exactly the CurlDiv reference and the physics panel): positive means the
     # network beats "just run the physics" at the stations.
@@ -3023,30 +2961,20 @@ def _combine_val_metrics(
         _skill(f"val/{vn}/mse", f"val/prior/{vn}/mse", f"val/{vn}/skill/{cond_tag}-physics")
     for k in [k for k in out if k.startswith("val/prior/") and not k.startswith("val/prior/skill/")]:
         out.pop(k)
-    # ANALYSIS-baseline skill, per-var + overall — emitted only when the analysis
-    # baseline child is present (the standalone validator injects it).
-    an_vars = sorted(
-        {k.split("/")[2] for k in out if k.startswith("val/an_ref/") and k.count("/") == 3 and k.endswith("/mse")}
-    )
-    for vn in an_vars:
-        _skill(f"val/{vn}/mse", f"val/an_ref/{vn}/mse", f"val/{vn}/skill/an")
-    _skill("val/mse", "val/an_ref/mse", "val/skill/an")
-    for k in [k for k in out if k.startswith("val/an_ref/")]:
-        out.pop(k)
     # Metric hygiene: the per-var EVAL-SPACE pointwise set duplicates the
     # physical val/<var>/phys/* family in units that change with the residual z-space,
     # and the val/hrrr/* baseline is constant across training — both are FUELS for the
     # skill ratios above, consumed here (pooled val/{mse,mae} stay: overall-skill fuel
     # + the generic objective-space pair).
-    for vn in set(var_names) | set(an_vars):
+    for vn in var_names:
         for suf in ("mse", "mae", "bias", "crps"):
             out.pop(f"val/{vn}/{suf}", None)
     # Derived metrics are physical-unit scalars with matched baseline masks.
     # Consume their private fuels after the legacy skill calculation so missing
-    # analysis frames cannot introduce unequal numerator/denominator coverage.
+    # baseline cells cannot introduce unequal numerator/denominator coverage.
     for key in [k for k in out if "/_derived_pred_" in k]:
         base, tag = key.split("/_derived_pred_")
-        label = {"hrrr": cond_tag, "an_ref": "an", "prior": f"{cond_tag}-physics"}[tag]
+        label = {"hrrr": cond_tag, "prior": f"{cond_tag}-physics"}[tag]
         _skill(key, f"{base}/_derived_ref_{tag}", f"{base}/skill/{label}")
         out.pop(key)
         out.pop(f"{base}/_derived_ref_{tag}", None)
@@ -3055,42 +2983,32 @@ def _combine_val_metrics(
     for k in [k for k in out if k.startswith("val/hrrr/")]:
         out.pop(k)
     # Per-head breakout (joint mean-corrector runs): each head's PRODUCT vs the
-    # station obs (physical), skill vs the raw-forecast and analysis baselines —
-    # val_{mean,fm}/<var>/skill/{fc,an} — plus a single cross-variable summary
-    # val_{mean,fm}/skill/{fc,an} (the MEAN across variables, not a pooled ratio).
+    # station obs (physical), skill vs the raw-forecast baseline —
+    # val_{mean,fm}/<var>/skill/fc — plus a single cross-variable summary
+    # val_{mean,fm}/skill/fc (the MEAN across variables, not a pooled ratio).
     # The `_mse*` fuels are consumed (only phys/mae stays public per var).
     for grp in ("val_mean", "val_fm"):
         vns = sorted({k.split("/")[1] for k in out if k.startswith(f"{grp}/") and k.endswith("/_mse")})
         for vn in vns:
             _skill(f"{grp}/{vn}/_mse", f"{grp}/{vn}/_mse_fc", f"{grp}/{vn}/skill/fc")
-            _skill(f"{grp}/{vn}/_mse_ao", f"{grp}/{vn}/_mse_an", f"{grp}/{vn}/skill/an")
-            for suf in ("_mse", "_mse_fc", "_mse_ao", "_mse_an"):
+            for suf in ("_mse", "_mse_fc"):
                 out.pop(f"{grp}/{vn}/{suf}", None)
-        for ref in ("fc", "an"):
-            vals = [out[f"{grp}/{vn}/skill/{ref}"] for vn in vns if f"{grp}/{vn}/skill/{ref}" in out]
-            if vals:
-                out[f"{grp}/skill/{ref}"] = sum(vals) / len(vals)
-    # Lead-bucket skill (val_lead_time/<var>/{skill_fc,skill_an}/<Lxx-yy>) from the per-bucket
-    # pooled MSEs — fc vs the lead-L forecast baseline, an vs the analysis-at-valid-time
-    # baseline (present when the validator's an_ref child rode the batch). The mse + baseline
-    # keys then DROP from the payload: the lead namespaces expose mae/crps/skill_fc/skill_an
-    # only (mse rides the sums solely to derive skill — panel-count hygiene).
+        vals = [out[f"{grp}/{vn}/skill/fc"] for vn in vns if f"{grp}/{vn}/skill/fc" in out]
+        if vals:
+            out[f"{grp}/skill/fc"] = sum(vals) / len(vals)
+    # Lead-bucket skill (val_lead_time/<var>/skill_fc/<Lxx-yy>) from the per-bucket
+    # pooled MSEs, vs the lead-L forecast baseline. The mse + baseline keys then DROP
+    # from the payload: the lead namespaces expose mae/crps/skill_fc only (mse rides
+    # the sums solely to derive skill — panel-count hygiene).
     for k in [
-        k
-        for k in out
-        if k.startswith("val_lead_time/")
-        and "/hrrr/" not in k
-        and "/an_ref/" not in k
-        and "/mu/" not in k
-        and "/mse/" in k
+        k for k in out if k.startswith("val_lead_time/") and "/hrrr/" not in k and "/mu/" not in k and "/mse/" in k
     ]:
         vn, lab = k.split("/")[1], k.rsplit("/", 1)[1]
         out[f"val_lead_time/{vn}/count/{lab}"] = float(
             counts.get(k, 0.0)
         )  # station-hours per bucket (paper Figure 3a histogram)
         _skill(k, f"val_lead_time/hrrr/{vn}/mse/{lab}", f"val_lead_time/{vn}/skill_fc/{lab}")
-        _skill(k, f"val_lead_time/an_ref/{vn}/mse/{lab}", f"val_lead_time/{vn}/skill_an/{lab}")
-    for k in [k for k in out if k.startswith("val_lead_time/") and ("/hrrr/" in k or "/an_ref/" in k or "/mse/" in k)]:
+    for k in [k for k in out if k.startswith("val_lead_time/") and ("/hrrr/" in k or "/mse/" in k)]:
         out.pop(k)
 
     # STRATIFIED FAMILIES (val_wind/<axis>/wind_speed/..., val_thermo/<axis>/<t2m|td>/...).
@@ -3264,20 +3182,12 @@ def _combine_val_metrics(
     for k in [k for k in out if k.startswith("val_struct_strata/") and "@" in k]:
         del out[k]
     # ENSEMBLE-MEAN station metrics. MAE was accumulated directly in physical
-    # units; convert pooled physical squared error to RMSE. Analysis skill uses
-    # the same normalized-space definition and validity mask as val/*.
+    # units; convert pooled physical squared error to RMSE.
     ens_mean_bases = sorted({k[: -len("/_se")] for k in out if k.startswith("val_ens_mean/") and k.endswith("/_se")})
     for base in ens_mean_bases:
         se = out.pop(f"{base}/_se", None)
         if se is not None and se >= 0:
             out[f"{base}/rmse"] = se**0.5
-    ens_skill_bases = sorted(
-        {k[: -len("/_mse_ao")] for k in out if k.startswith(("val_ens_mean/", "val_ens/")) and k.endswith("/_mse_ao")}
-    )
-    for base in ens_skill_bases:
-        _skill(f"{base}/_mse_ao", f"{base}/_mse_an", f"{base}/skill/an")
-        out.pop(f"{base}/_mse_ao", None)
-        out.pop(f"{base}/_mse_an", None)
 
     # FULL-FIELD fine-band ratios against the fsmom2 (WF) physics mean. No station
     # mask is applied. Ratios live only under val/ for deterministic predictions

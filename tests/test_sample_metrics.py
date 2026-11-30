@@ -702,10 +702,6 @@ def test_combine_derives_ensemble_mean_and_full_field_fineband_metrics():
         "val_ens_mean/u10/_fineband_wf": 1.0 * n,
         "val_ens_mean/u10/_se": 4.0 * n,
         "val_ens_mean/u10/mae": 1.25 * n,
-        "val_ens_mean/_mse_ao": 1.0 * n,
-        "val_ens_mean/_mse_an": 4.0 * n,
-        "val_ens_mean/u10/_mse_ao": 1.0 * n,
-        "val_ens_mean/u10/_mse_an": 4.0 * n,
     }
     counts = {k: n for k in sums}
     out = _combine_val_metrics({}, 0.0, {"sums": sums, "counts": counts, "img": {}, "img_n": 0}, 1, False)
@@ -721,9 +717,7 @@ def test_combine_derives_ensemble_mean_and_full_field_fineband_metrics():
     assert out["val_ens_mean/u10/fineband_ratio"] == pytest.approx(1.5)
     assert out["val_ens_mean/u10/rmse"] == pytest.approx(2.0)
     assert out["val_ens_mean/u10/mae"] == pytest.approx(1.25)
-    assert out["val_ens_mean/skill/an"] == pytest.approx(0.75)
-    assert out["val_ens_mean/u10/skill/an"] == pytest.approx(0.75)
-    assert not any("_fineband_" in k or k.endswith(("/_se", "/_mse_ao", "/_mse_an")) for k in out)
+    assert not any("_fineband_" in k or k.endswith("/_se") for k in out)
 
 
 def test_deterministic_fineband_ratio_pools_energies_before_division():
