@@ -231,6 +231,8 @@ def test_missing_grib_decoder_says_what_to_install(tmp_path):
     except ImportError:
         with pytest.raises(ImportError, match=r"pip install 'vernier\[hrrr\]'"):
             hrrr_fetch.decode_grib(tmp_path / "x.grib2")
+        with pytest.raises(SystemExit, match=r"pip install 'vernier\[hrrr\]'"):  # before any download
+            hrrr_fetch.check_decoder()
     else:
         pytest.skip("eccodes is installed")
 
@@ -344,6 +346,7 @@ def test_command_line_fetches_hrrr_reads_the_release_and_writes_npz_and_maps(tmp
     fetch, decode, fetched = _fake_fetch_and_decode(cfg.dataset.datasets.hrrr.path)
     monkeypatch.setattr(hrrr_fetch, "fetch_product", fetch)
     monkeypatch.setattr(hrrr_fetch, "decode_grib", decode)
+    monkeypatch.setattr(hrrr_fetch, "check_decoder", lambda: None)
     monkeypatch.setenv("VERNIER_RELEASE", str(tmp_path / "release.zarr"))  # --data would do the same
     out = tmp_path / "topanga"
     argv = [str(run_dir), "--region", str(_region(tmp_path, (2000, 2000, 5200, 4400))), "--init", "2020-01-01T00"]

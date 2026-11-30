@@ -194,6 +194,14 @@ def fetch_product(init, lead: int, cache, variables, *, base: str = AWS_BASE, ge
     return path
 
 
+def check_decoder() -> None:
+    """Stop, before anything is downloaded, when the GRIB decoder is not installed."""
+    try:
+        import eccodes  # noqa: F401
+    except ImportError as err:
+        raise SystemExit(INSTALL_HINT) from err
+
+
 def decode_grib(path) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
     """Decode a GRIB file with ecCodes: ``({variable: (ny, nx) float32}, grid attributes)``.
 

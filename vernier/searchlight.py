@@ -75,6 +75,7 @@ def fetched_hrrr(checkpoints, products, cache: Path) -> str:
 
     from vernier.inference import hrrr_fetch
 
+    hrrr_fetch.check_decoder()
     variables: list[str] = []
     frames, ref_frame = 1, None
     for path, _ in checkpoints:
