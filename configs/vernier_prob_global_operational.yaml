@@ -294,7 +294,7 @@ optim:
   base_batch_size: 256
 trainer:
   max_steps: 10000
-  batch_size: 280
+  batch_size: ${batch_size}
   num_workers: 12
   prefetch_factor: 2
   grad_clip: 1.0
@@ -451,7 +451,7 @@ test:
   terrain_strat: ${val.terrain_strat}
   wind_dir: ${val.wind_dir}
 lr: 0.0002
-batch_size: 280
+batch_size: 140
 seed: 42
 train_stream_seed: null
 run_name: ''

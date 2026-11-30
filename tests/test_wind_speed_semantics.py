@@ -13,12 +13,11 @@ from vernier.metrics import crps_fair_map, fineband_energy, masked_fair_energy_s
 def test_expected_speed_and_mean_vector_speed_have_distinct_skill_and_errors():
     _, y, m = fields()
     members = [y * 3, -y]  # mean vector = y, expected speed = 2*|y|
-    out = finalize(derived_metric_sums(iter(members), y, m, VARS, analysis=y * 3, prior=y, wf_reference=True))
+    out = finalize(derived_metric_sums(iter(members), y, m, VARS, background=y * 3, prior=y, wf_reference=True))
     assert out["val_ens_mean/wind_speed/mae"] == pytest.approx(0, abs=1e-6)
     assert out["val_ens_mean/wind_speed/rmse"] == pytest.approx(0, abs=1e-6)
-    assert out["val_ens_mean/wind_speed/skill/an"] == pytest.approx(1)
+    assert out["val_ens_mean/wind_speed/skill/fc"] == pytest.approx(1)
     assert out["val_ens_mean/wind_speed/fineband_ratio"] == pytest.approx(1)
-    assert out["val_ens/wind_speed/skill/an"] == pytest.approx(0.75)
     assert out["val_ens/wind_speed/ens_rmse"] == pytest.approx(float(y[:, 0].square().mean().sqrt()))
     expected_spread = float((2 * y[:, 0].square().mean()).sqrt())
     assert out["val_ens/wind_speed/spread"] == pytest.approx(expected_spread)
@@ -30,7 +29,7 @@ def test_expected_speed_and_mean_vector_speed_have_distinct_skill_and_errors():
     assert out[f"{prefix}/bias"] == pytest.approx(float(y[:, 0].mean()))
     assert out[f"{prefix}/mae"] == pytest.approx(out["val_ens/wind_speed/mae"])
     assert out[f"{prefix}/rmse"] == pytest.approx(out["val_ens/wind_speed/ens_rmse"])
-    assert out[f"{prefix}/skill/an"] == pytest.approx(0.75)
+    assert out[f"{prefix}/skill/fc"] == pytest.approx(0.75)
     assert out[f"{prefix}/fineband_ratio"] == pytest.approx(4)
     assert f"{prefix}/crps" not in out  # the member distribution keeps its existing namespace
 
@@ -41,16 +40,15 @@ def test_random_members_match_independent_physical_product_references():
     y = torch.randn(2, 2, 2, 16, 16, generator=gen) + 2
     an = y + 1
     mask = torch.rand(y.shape, generator=gen) > 0.4
-    an_mask = mask.clone()
-    an_mask[..., 0] = False
+    bg = an.clone()
+    bg[..., 0] = float("nan")  # no background there: excluded from both sides of the skill
     out = finalize(
         derived_metric_sums(
             iter(x),
             y,
             mask,
             VARS,
-            analysis=an,
-            analysis_mask=an_mask,
+            background=bg,
             prior=an,
             wf_reference=True,
             struct_bands=[(0, 3000)],
@@ -61,10 +59,10 @@ def test_random_members_match_independent_physical_product_references():
     vector_speed = x.mean(0).norm(dim=1, keepdim=True)
     expected_speed = speed.mean(0)
     valid = mask.all(1, keepdim=True)
-    skill_mask = valid & an_mask.all(1, keepdim=True)
+    skill_mask = valid & torch.isfinite(bg).all(1, keepdim=True)
     baseline_mse = (an.norm(dim=1, keepdim=True) - target)[skill_mask].square().mean()
-    for prefix, pred in (("val_ens_mean", vector_speed), ("val_ens", expected_speed)):
-        assert out[f"{prefix}/wind_speed/skill/an"] == pytest.approx(
+    for product, pred in (("wind_speed", vector_speed), ("wind_speed_mean_members", expected_speed)):
+        assert out[f"val_ens_mean/{product}/skill/fc"] == pytest.approx(
             float(1 - (pred - target)[skill_mask].square().mean() / baseline_mse), abs=1e-6
         )
     p, t = vector_speed[valid].double(), target[valid].double()
@@ -101,7 +99,6 @@ def test_random_members_match_independent_physical_product_references():
     assert out[f"{prefix}/rmse"] == pytest.approx(float((p - t).square().mean().sqrt()), rel=1e-6)
     assert out[f"{prefix}/phys/corr"] == pytest.approx(float(torch.corrcoef(torch.stack((p, t)))[0, 1]), abs=1e-6)
     assert out[f"{prefix}/phys/std_ratio"] == pytest.approx(float(p.std() / t.std()), rel=1e-6)
-    assert out[f"{prefix}/skill/an"] == pytest.approx(out["val_ens/wind_speed/skill/an"])
     fe = float(fineband_energy(expected_speed).mean())
     assert out[f"{prefix}/fineband"] == pytest.approx(fe, rel=1e-6)
     assert out[f"{prefix}/fineband_ratio"] == pytest.approx(
@@ -139,9 +136,9 @@ def test_compatibility_requires_exact_row_version_preserves_uv_and_distribution(
         f"{mean}wind_speed/rmse": 1.0,
         f"{mean}struct/wind_speed/corr": 0.6,
         f"{mean}u10/rmse": 2.0,
-        f"{mean}skill/an": 0.4,
+        f"{mean}skill/fc": 0.4,
         f"{prefix}_ens/wind_speed/crps": 0.5,
-        f"{prefix}_ens/wind_speed/skill/an": 0.7,
+        f"{prefix}_ens/wind_speed/spread": 0.7,
         f"{mean}wind_speed_mean_members/rmse": 1.5,
         f"{mean}struct/wind_speed_mean_members/corr": 0.8,
     }
@@ -205,15 +202,14 @@ def test_both_products_and_provenance_follow_shared_eval_namespace(test_split):
     from vernier.validate import _as_test_key
 
     _, y, mask = fields()
-    values = finalize(derived_metric_sums([3 * y, -y], y, mask, VARS, analysis=3 * y))
+    values = finalize(derived_metric_sums([3 * y, -y], y, mask, VARS, background=3 * y))
     prefix = "test" if test_split else "val"
     if test_split:
         values = {_as_test_key(k): v for k, v in values.items()}
-    assert values[f"{prefix}_ens/wind_speed/skill/an"] == pytest.approx(0.75)
-    assert values[f"{prefix}_ens_mean/wind_speed/skill/an"] == pytest.approx(1)
+    assert values[f"{prefix}_ens_mean/wind_speed/skill/fc"] == pytest.approx(1)
     assert values[f"{prefix}_ens_mean/wind_speed/semantics_version"] == 2
     mean = f"{prefix}_ens_mean/wind_speed_mean_members"
     assert values[f"{mean}/mean"] == pytest.approx(float(2 * y[:, 0].mean()))
     assert values[f"{mean}/rmse"] == pytest.approx(values[f"{prefix}_ens/wind_speed/ens_rmse"])
-    assert values[f"{mean}/skill/an"] == pytest.approx(0.75)
+    assert values[f"{mean}/skill/fc"] == pytest.approx(0.75)
     assert compatible_wind_speed_metrics(values) == values

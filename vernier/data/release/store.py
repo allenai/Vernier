@@ -57,8 +57,8 @@ class ReleaseSplit:
         self.window = max(1, int(window))
         self.g = zarr.open_group(str(self.root / split), mode="r")
         self.tpls = load_templates(bytes(np.asarray(self.g["templates"][:], np.uint8)))
-        # children: the child groups to read (None = all). The stored HRRR-analysis reference (an_ref) of the
-        # val / test records is never asked for.
+        # children: the child groups to read (None = all). Release v1 also stored an HRRR-analysis reference
+        # (an_ref) with each val / test record; no reader asks for it, and release v1.1 does not ship it.
         self.children = None if children is None else tuple(children)
         self.n = int(self.g["index"].shape[0])
         self._small: dict[str, np.ndarray] = {}

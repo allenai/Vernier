@@ -26,7 +26,6 @@ def finalize(raw):
         },
         1,
         False,
-        cond_tag="an",
     )
 
 
@@ -59,7 +58,6 @@ def test_complete_scalar_ensemble_metrics_and_non_linear_mean():
         m,
         VARS,
         background=y * 3,
-        analysis=y * 3,
         prior=y,
         wf_reference=True,
         struct_bands=[(0, 3000)],
@@ -73,13 +71,13 @@ def test_complete_scalar_ensemble_metrics_and_non_linear_mean():
     assert out["val_ens/wind_speed/crps"] == pytest.approx(mae)
     assert out["val_ens/wind_speed/spread"] == 0
     assert out["val_ens/wind_speed/spread_skill"] == 0
-    assert out["val_ens_mean/wind_speed/skill/an"] == pytest.approx(0.75)
-    assert out["val/wind_speed/skill/an"] == pytest.approx(0.75)
+    assert out["val_ens_mean/wind_speed/skill/fc"] == pytest.approx(0.75)
+    assert out["val/wind_speed/skill/fc"] == pytest.approx(0.75)
     assert out["val/wind_speed/phys/corr"] == pytest.approx(1, abs=1e-6)
     # Correlation of a constant zero field is undefined, so it is not logged.
     assert "val_ens_mean/struct/wind_speed/corr" not in out
     assert "val_ens_mean/wind_speed/phys/std_ratio" not in out  # degenerate Taylor pair is omitted
-    assert out["val_ens/wind_speed/skill/an"] == pytest.approx(0.75)
+    assert out["val_ens_mean/wind_speed_mean_members/skill/fc"] == pytest.approx(0.75)
     member_energy = float(fineband_energy(speed.unsqueeze(1)).mean())
     assert out["val_ens_mean/wind_speed/fineband_ratio"] == 0
     assert out["val_ens/wind_speed/fineband"] == pytest.approx(member_energy)
@@ -131,31 +129,19 @@ def test_deterministic_fineband_ratio_is_dense_physical_energy(reference):
     assert not any(k.startswith("val_ens") or "_fineband_wf" in k for k in out)
 
 
-def test_masked_analysis_skill_uses_matched_cases():
-    members, y, m = fields(2)
-    p = members[0].clone()
-    p[..., 0] = 100  # excluded by analysis mask, but still valid for plain MAE
-    am = m.clone()
-    am[..., 0] = False
-    out = finalize(derived_metric_sums([p, p], y, m, VARS, analysis=y * 3, analysis_mask=am))
-    assert out["val/wind_speed/skill/an"] == pytest.approx(0.75)
-    assert out["val_ens_mean/wind_speed/skill/an"] == pytest.approx(0.75)
-    assert out["val_ens/wind_speed/skill/an"] == pytest.approx(0.75)
-
-
 def test_count_pooling_lead_time_and_test_namespace():
     from vernier.validate import _as_test_key
 
     members, y, m = fields(2)
     raw = derived_metric_sums(
-        members, y, m, VARS, analysis=y * 3, lead_buckets=torch.tensor([0]), lead_labels=["L01-06"]
+        members, y, m, VARS, background=y * 3, lead_buckets=torch.tensor([0]), lead_labels=["L01-06"]
     )
     out = finalize(raw)
     assert out["val_ens_lead_time/wind_speed/crps/L01-06"] == pytest.approx(out["val_ens/wind_speed/crps"])
     test = {_as_test_key(k): v for k, v in out.items()}
     assert "test_ens/wind_speed/crps" in test
     assert "test_ens_mean/wind_speed/mae" in test
-    assert test["test_ens/wind_speed/skill/an"] == out["val_ens/wind_speed/skill/an"]
+    assert test["test_ens_mean/wind_speed/skill/fc"] == out["val_ens_mean/wind_speed/skill/fc"]
     assert test["test_ens_mean/wind_speed/semantics_version"] == 2
 
 
@@ -166,10 +152,10 @@ def test_unequal_batch_pooling_matches_concatenated_cases():
     m = m.repeat(3, 1, 1, 1, 1)
     m[0, ..., 0] = False
     members[0][2] *= 3
-    whole = finalize(derived_metric_sums(members, y, m, VARS, analysis=y * 3))
+    whole = finalize(derived_metric_sums(members, y, m, VARS, background=y * 3))
     merged: dict[str, tuple[float, float]] = {}
     for sl in (slice(0, 1), slice(1, 3)):
-        sums, _ = derived_metric_sums([p[sl] for p in members], y[sl], m[sl], VARS, analysis=y[sl] * 3)
+        sums, _ = derived_metric_sums([p[sl] for p in members], y[sl], m[sl], VARS, background=y[sl] * 3)
         for key, (num, count) in sums.items():
             old = merged.get(key, (0.0, 0.0))
             merged[key] = old[0] + num, old[1] + count

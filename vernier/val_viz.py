@@ -228,9 +228,7 @@ def render_val_samples(
     raw_model.eval()
     ds = stream.dataset
     # This comparison figure is station-shaped (HRRR / station-GT / AEF / generated rows
-    # via _render_sample, with a `stations_x` target). Gridded-only tasks (e.g.
-    # forecast→analysis) have no `stations_x` — render those with the dedicated gridded
-    # path (forecast | analysis-truth | generated | Δ) instead.
+    # via _render_sample, with a `stations_x` target).
     if not any(hasattr(c, "dense_keys") for c in ds.datasets.values()):
         raise ValueError("sample figures need a station target")
     noise = [st for _, st in stream.target_keys]
@@ -294,7 +292,7 @@ def render_val_samples(
             if stream.need_time and s["meta"]["hour"].numel() == 0:  # temporal gap → skip
                 continue
         # THE cut: every raw window-length tensor that is not a conditioning input (stations, aux,
-        # an_ref, …) becomes the product's frames (forecast_corrector.target_hours at ref_frame) here,
+        # …) becomes the product's frames (forecast_corrector.target_hours at ref_frame) here,
         # once — nothing below re-cuts, so a figure cannot meet a window-length tensor.
         s = stream.cut_to_product(s)
         # Skip station-less patches: the forecast sampler's (station, valid-time) draws are
@@ -370,16 +368,6 @@ def render_val_samples(
                     if _rw.shape[-2] >= xt_size[2] and _rw.shape[-1] >= xt_size[3]:
                         _rw = fit_shape(_rw, (xt_size[1], xt_size[2], xt_size[3]), stream.ref_frame)
                     prior_batch[_k] = _rw.unsqueeze(0).to(device)
-            if "an_ref" in s:
-                # analysis reference for the "Analysis physics" panel (+ any an-referenced
-                # loss telemetry): coarse child (product frames — cut_to_product), mask from the
-                # raw read's own finiteness when the dataset ships no explicit mask
-                _anr = s["an_ref"].float()
-                _anm = s.get("an_ref_mask")
-                prior_batch["an_ref"] = torch.nan_to_num(_anr, nan=0.0).unsqueeze(0).to(device)
-                prior_batch["an_ref_mask"] = (
-                    _anm.unsqueeze(0).to(device) if _anm is not None else torch.isfinite(_anr).unsqueeze(0).to(device)
-                )
             for _hk in (k for k in s if isinstance(k, str) and k.endswith(("_halo", "_fine"))):
                 # registered halo patches (prior.halo_inputs lifts the dtemp conditioners from them) and, under
                 # hrrr_lift: single_step, the `_fine` fields it reads instead; NaN cells at the plane mean like
@@ -420,7 +408,7 @@ def render_val_samples(
         if ph_spec is not None and ph_spec.get("objective") == "fm":
             # FM physics_mean: inject the mean stream, then take the GENERIC euler path
             # below. ph_out stays None so the figure uses the collapsed no-head
-            # phys-style layout (the Analysis-physics cell comes from the prior panel).
+            # phys-style layout (the physics cell comes from the prior panel).
             assert prior_batch is not None, "physics_mean rendering needs the prior conditioning children"
             with torch.no_grad():
                 pm_render = phys_mean_cond(ph_spec, prior_batch, cond)
@@ -610,16 +598,7 @@ def render_val_samples(
         # panel appear in the wn_terrain runs too. De-residualize to PHYSICAL m/s
         # so the panel shares the HRRR/generated wind scale.
         sims_phys = sims_viz_vars = None
-        # (skip the joint-mean analysis supervise child — it is the mean head's 3 km
-        # target, not a dense sims reference)
-        ref_child = next(
-            (
-                c
-                for c in ds.datasets.values()
-                if getattr(c, "supervise", False) and "analysis_sup" not in getattr(c, "data_vars", {})
-            ),
-            None,
-        )
+        ref_child = next((c for c in ds.datasets.values() if getattr(c, "supervise", False)), None)
         if ref_child is None:
             ref_child = ds.datasets.get("wn")
 
@@ -840,7 +819,6 @@ def render_val_samples(
                         render_phys_sample,
                     )
 
-                    _an = s_viz.get("an_ref")  # validator-only child; absent in-train (product frames)
                     # WindNinja cell + its RAPSD line: the PHYSICAL m/s field the generic
                     # sims panel path already built above (de-residualized with the wn
                     # child's own stats). Raw s_viz["wn"] is residual-z — never drawn.
@@ -875,9 +853,6 @@ def render_val_samples(
                     _terrain_frame = terrain[:, 0] if terrain is not None else None
                     _aef = s_viz.get("surf")
                     _aef_frame = _aef[:, 0] if _aef is not None else None
-                    _hrrr_an = (
-                        denormalize(_an[:, 0].float(), bg_stats_name, var_names, dim=0) if _an is not None else None
-                    )
                     member_fields = [
                         phys_sample_fields(
                             ph_view,
@@ -885,12 +860,10 @@ def render_val_samples(
                             station_mask=_station_mask_frame,
                             hrrr_fc=hrrr_phys[:, 0],
                             generated_phys=gen_phys_members[member_idx][:, 0],
-                            hrrr_an=_hrrr_an,
                             wn=_wn[:, 0].float() if _wn is not None else None,
                             # The solved zero-residual forecast physics — the SAME
                             # tensor as the prior panel (no extra solve).
                             forecast_physics=(prior_phys[:, 0].float() if prior_phys is not None else None),
-                            analysis_physics=None,  # an-mode: the background IS the analysis
                             observation=_obs,
                             observation_label="ECOSTRESS" if _obs_col == "skin_t" else "ECOSTRESS LST",
                             observation_channels=[var_names.index(_obs_col)] if _obs_col is not None else None,
@@ -956,7 +929,6 @@ def render_val_samples(
                         render_phys_sample,
                     )
 
-                    _an = s_viz.get("an_ref")  # validator-only child; absent in-train (product frames)
                     _wn = (
                         sims_phys
                         if (
@@ -981,12 +953,6 @@ def render_val_samples(
                     if prior_phys is not None:
                         # Reuse the solved physics for the reference panel.
                         common_fields[_phys_lab] = (prior_phys[:, 0].float(), INPUT, 1)
-                    if _an is not None and _is_fc:
-                        common_fields["HRRR_an"] = (
-                            denormalize(_an[:, 0].float(), bg_stats_name, var_names, dim=0),
-                            OUTPUT,
-                            0,
-                        )
                     if _wn is not None:
                         common_fields["WindNinja"] = (_wn[:, 0].float(), SIM, 1)
                     member_fields = [

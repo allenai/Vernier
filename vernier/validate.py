@@ -652,8 +652,6 @@ def _as_test_key(k: str) -> str:
     ``val_wind/…``/``val_thermo/…``/
     ``val_terrain/…`` -> ``test_wind/…``/``test_thermo/…``/``test_terrain/…``,
     ``val_mean/…``/``val_fm/…`` -> ``test_mean/…``/``test_fm/…``)."""
-    if k.startswith("diag/"):  # e.g. diag/an_missing_frac
-        return "test_" + k
     return (
         k.replace("val_non_calm/", "test_non_calm/", 1)
         .replace("val_struct_strata/", "test_struct_strata/", 1)
