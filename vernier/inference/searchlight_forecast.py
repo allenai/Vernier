@@ -186,7 +186,7 @@ def default_options():
             "leads": "1:18",  # output lead hours: a comma list or an inclusive start:stop[:step] range
             "members": 32,  # ensemble size (a deterministic checkpoint always gives one field)
             "member_batch": 4,  # members per forward
-            "seed": 0,
+            "seed": 1234,  # selects the ensemble: the member latents and dropout masks are functions of it
             "noise_key": "init",  # init | frame | domain: what seeds the member noise and dropout masks
             "ema": True,  # use the checkpoint's EMA weights
             "fov_px": 0,  # attention field of view; 0 = the trained tile
