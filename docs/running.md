@@ -67,6 +67,7 @@ process list and the shell history.
 
 The configs are the paper's: 8 GPUs with 80 GB each, 280 samples per GPU for Vernier-Det and 140 for Vernier-Prob,
 bf16 autocast and `torch.compile`.
+The paper's Vernier-Prob runs used 4 larger GPUs with 280 samples each, which is the same global batch of 1,120.
 
 - **Fewer or smaller GPUs:** lower `batch_size` (samples per GPU). The learning rate follows the global batch size
   (`optim.lr_scaling: sqrt`). A run with another global batch size is a different training run from the paper's.

@@ -121,7 +121,7 @@ ROWS: dict[str, tuple[str, dict]] = {
     ),
     "prob_noise_only": (PROB, {"fgn.dropout.train": "off", "fgn.dropout.eval": "off"}),
     "prob_no_speed_crps": (PROB, {"loss_weights.wind_speed": 0.0}),
-    "prob_no_spectral": (PROB, {"phys_head.spec_weight": 0.0, "batch_size": 280}),
+    "prob_no_spectral": (PROB, {"phys_head.spec_weight": 0.0}),
     "prob_random_init": (PROB, {"trainer.max_steps": 20000}),
 }
 # Set by the loader from the settings above (the removed token stream, the frame embedder of a multi-hour
