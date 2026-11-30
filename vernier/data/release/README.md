@@ -1,0 +1,177 @@
+# Vernier training data, release v1.1
+
+> **Status:** v1.1 is being prepared. Until it is published, the code, the tests and [docs/data.md](../../../docs/data.md)
+> name v1 (`vernier-training_v1.zarr`), which has the same layout. The numbers marked *pending* below are filled in
+> when the store is final. To download, check and read a store, see [docs/data.md](../../../docs/data.md); this page
+> describes what the store is and how it was made.
+
+`vernier-training_v1.1.zarr` holds the samples on which Vernier-Det and Vernier-Prob were trained, validated and tested
+for both results tables of the paper. It is one Zarr v2 store, about 525 GB, with consolidated metadata. It is
+self-contained: the unchanged data loader rebuilds every model-ready sample from the store alone, without the sampler,
+the station catalog, or the HRRR, station and surface archives.
+
+Release v1.1 is v1 with the observations of seven non-permissively licensed station networks removed and without the
+per-sample hashes. [Station networks removed](#v11-station-networks-removed-for-licensing) describes the change and
+[Station-hours removed](#station-hours-removed) lists its cost per split.
+
+## Contents
+
+| Dataset | Split | Samples | Definition |
+|---|---|---:|---|
+| `spatio_temporal` (paper Table 1) | `train` | 11,200,000 | The training stream of Vernier-Prob: 10,000 steps of 1,120 draws, seed 42, training cells, 2017–2025. Vernier-Det (4,000 steps of 2,240) trained on the first 8,960,000. |
+| | `val` | 50,000 | The fixed validation draws of the ablation table (seed 1234), validation cells, 2017–2025. The first 5,000 are the validation set monitored during training. |
+| | `test` | 50,000 | The spatio-temporal holdout of Table 1: test cells, January–September 2026. |
+| `operational` (paper Table 2) | `train` | 11,200,000 | The same stream over all CONUS stations, 2017–2025. |
+| | `val` | 5,000 | The monitoring set used during training (2024, overlaps training). |
+| | `test` | 50,000 | The HRRR-domain test of Table 2: the fixed 2026 tiles, January–September 2026. |
+
+Each record holds:
+
+* **The sampler's trace:** anchor station, valid time, HRRR initialization and lead, and the fetch box.
+* **The raw reads of the per-sample inputs:**
+  * the HRRR forecast fields;
+  * the station observations of the 28.8 × 28.8 km fetch window on the 100 m grid: four variables (10 m u and v, 2 m
+    temperature and dew point), a validity mask per variable, and each station's index and pixel;
+  * for the evaluation splits only, the co-located HRRR analysis.
+
+Tensors are stored losslessly; sparse ones are stored as their non-fill values and indices.
+
+The static surface layers (terrain and the 64-dimensional OlmoEarth embeddings) are stored once under `static/` and
+shared by both datasets. They are byte-identical copies of the source chunks that some sample's fetch box touches.
+
+The store also embeds what the loader needs besides the samples:
+
+* the resolved run configurations;
+* the normalization statistics, the split regions and the grid definition;
+* coordinate-only copies of the HRRR archives, which the loader opens for metadata (`meta/`).
+
+Each dataset's `provenance.json` gives the runs, the split definitions and the verification results.
+
+## How the data were prepared for release
+
+1. **Materialization.** We ran the training sampler and data loader index by index on CPU and recorded each sample's
+   trace and raw reads. Draw *i* depends only on the seed and *i*, so the stored splits are exactly the draws the
+   published models saw, independent of the GPU count.
+2. **Verification.** Each record carried a hash of the model-ready sample produced by the original pipeline.
+   * Replaying all 22,555,000 records from the store through the unchanged loader reproduced every hash, with 0
+     mismatches.
+   * An audit of file accesses confirmed that a replay reads nothing outside the store.
+   * The replayed test splits reproduce the published station-hour counts: 222,388 (Table 1) and 264,960 (Table 2).
+3. **Unused layers removed.** Two static layers of the original pipeline are not shipped.
+   * Aerodynamic roughness enters the physics prior only through an exponent that is zero in the released models, so
+     the prior is identical without it.
+   * NLCD land cover was used only for the land-cover groups of the stratified evaluation, which therefore cannot be
+     computed from the store.
+
+   All records were verified again after the removal.
+4. **Self-contained store.** The configurations, statistics, regions, grid and HRRR coordinate stubs listed under
+   [Contents](#contents) are embedded, so a copy of the store is all a user needs besides the code.
+5. **Retraining check.** We retrained the models of both tables from the store alone, with the original
+   configurations, seeds and step counts. Each Vernier-Prob arm started from the Vernier-Det retrained on the store, and
+   the two arms again form a 32 + 32-member ensemble. Results are in [Retraining from the store](#retraining-from-the-store).
+6. **Licensing (v1.1).** The observations of seven station networks whose licenses do not permit redistribution were
+   removed ([below](#v11-station-networks-removed-for-licensing)).
+7. **Per-sample hashes removed (v1.1).** The per-sample hash arrays (`hash`, `hash_v0`) were needed only for step 2,
+   and they no longer match the edited records, so they are not shipped. The split attribute `hash_rule = "v2"` stays
+   only as the reader's flag that roughness and NLCD are not stored.
+
+## Retraining from the store
+
+These are the same 50k test draws as the paper. Vernier-Det rows give MAE and R_pair. Vernier-Prob rows give fCRPS,
+the spread–skill ratio (SSR) and member R_pair of the 64-member ensemble. ws is wind speed (m/s), dir is wind direction
+(degrees), T and Td are temperature and dew point (°C).
+
+| Model | Trained on | ws | dir | T | Td | SSR ws / T / Td | R_pair ws / T / Td |
+|---|---|---:|---:|---:|---:|---|---|
+| **Spatio-temporal holdout (Table 1)** | | | | | | | |
+| Vernier-Det | original pipeline | 0.826 | 33.45 | 1.284 | 1.567 | | 0.496 / 0.530 / 0.428 |
+| | released store | 0.825 | 33.54 | 1.283 | 1.568 | | 0.504 / 0.530 / 0.423 |
+| Vernier-Det + spectral loss | original pipeline | 0.846 | 33.32 | 1.277 | 1.562 | | 0.467 / 0.535 / 0.434 |
+| | released store | 0.843 | 33.76 | 1.277 | 1.560 | | 0.480 / 0.545 / 0.432 |
+| Vernier-Prob | original pipeline | 0.562 | 23.97 | 0.906 | 1.116 | 0.894 / 0.945 / 0.920 | 0.408 / 0.454 / 0.355 |
+| | released store | 0.562 | 23.99 | 0.906 | 1.110 | 0.879 / 0.937 / 0.931 | 0.415 / 0.464 / 0.369 |
+| **HRRR domain, 2026 (Table 2)** | | | | | | | |
+| Vernier-Det | original pipeline | 0.732 | – | 1.189 | 1.524 | | 0.623 / 0.666 / 0.443 |
+| | released store | 0.732 | – | 1.187 | 1.525 | | 0.623 / 0.665 / 0.443 |
+| Vernier-Prob | original pipeline | 0.465 | 20.23 | 0.832 | 1.076 | 0.986 / 0.976 / 0.933 | 0.605 / 0.626 / 0.411 |
+| | released store | 0.466 | 20.29 | 0.833 | 1.074 | 0.985 / 0.980 / 0.937 | 0.604 / 0.630 / 0.408 |
+
+* MAE and fCRPS agree to within 0.6%, except the direction MAE of Vernier-Det with the spectral loss, which is 1.3%
+  higher.
+* SSR and R_pair agree to within 0.015.
+* Table 2 reports no direction error for Vernier-Det.
+* Retraining used v1, before the network removal.
+
+## v1.1: station networks removed for licensing
+
+| Network | MADIS category | Stations |
+|---|---:|---:|
+| NDAWN | 4 | 128 |
+| WT-Meso | 4 | 123 |
+| CAIC | 4 | 71 |
+| WSAgMet | 4 | 38 |
+| SDSMeso | 4 | 29 |
+| PSU-PATC | 4 | 16 |
+| CO_E-470 | 2 | 9 |
+| **Total** | | **414** |
+
+The stations were identified by the provider field of the merged MADIS station catalog. Every record that lists one of
+them was edited as follows:
+
+* the pixel holding the station is cleared in all four variables and in the validity masks;
+* the station is removed from the record's station list and pixel list;
+* the record's station count is reduced.
+
+All other records are unchanged, byte for byte. Everything else in the store is identical to v1: HRRR inputs, static
+layers, traces and configurations.
+
+Stations that share a pixel are averaged into that pixel, so clearing a pixel would also remove any permitted station in
+it. This never happened: no removed station shared a pixel with a permitted one.
+
+Training draws anchored on one of these stations are kept, without that station's observations: 30,962 spatio-temporal
+and 36,755 operational training draws (0.3% each), 252 spatio-temporal validation draws and 11 operational test draws.
+Their trace still records the anchor's identifier and location.
+
+## Station-hours removed
+
+A station-hour is one station pixel with at least one valid variable in one sample. This is the count the paper reports
+for its test sets. For the evaluation splits it is counted in the centred 14.4 × 14.4 km crop that is scored. Training
+crops are drawn at random, so training splits are counted in the full 28.8 × 28.8 km fetch window that is stored.
+Station-hours that recur in overlapping samples are counted once per sample.
+
+| Dataset | Split | Samples changed | Station-hours, v1 | Removed | Share |
+|---|---|---:|---:|---:|---:|
+| `spatio_temporal` | `train` (window) | *pending* | *pending* | *pending* | *pending* |
+| | `val` (scored crop) | 1,494 | 225,844 | 477 | 0.21% |
+| | `test` (scored crop) | 0 | 222,388 | 0 | 0 |
+| `operational` | `train` (window) | *pending* | *pending* | *pending* | *pending* |
+| | `val` (scored crop) | 14 | 25,468 | 5 | 0.02% |
+| | `test` (scored crop) | 141 | 264,960 | 75 | 0.03% |
+
+In the full fetch windows of the evaluation splits, v1.1 removes:
+
+* spatio-temporal val: 1,112 of 551,733 station-hours;
+* operational val: 20 of 71,354;
+* operational test: 265 of 758,382.
+
+Per network, as scored station-hours (fetch-window station-hours, stations):
+
+| Network | `spatio_temporal/val` | `operational/val` | `operational/test` | train splits |
+|---|---:|---:|---:|---|
+| WT-Meso | 269 (298, 19) | 0 | 0 | *pending* |
+| CO_E-470 | 208 (814, 3) | 5 (20, 3) | 75 (265, 6) | *pending* |
+| NDAWN, CAIC, WSAgMet, SDSMeso, PSU-PATC | 0 | 0 | 0 | *pending* |
+
+**Effect on the paper's evaluation:**
+
+* The spatio-temporal test split (Table 1) contains none of these stations and is unchanged.
+* Two other splits lose a small share of their station-hours: the spatio-temporal validation split (the ablation table)
+  loses 0.21%, and the operational test split (Table 2) loses 0.03%.
+* Scores computed on v1.1 can therefore differ slightly from the published ones, which used all stations.
+
+## Changes from v1
+
+* The observations of the seven networks above are removed from the `stations` group of every split. Only the
+  `stations_x`, `stations_mask`, `stations_sid`, `stations_yx` and `meta/n_stations` leaves change.
+* The `hash` and `hash_v0` arrays are removed from every split.
+* The provenance and attributes record the change (`v1_1`, `masked_networks` and `masked_counts`).
