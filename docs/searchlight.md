@@ -24,8 +24,15 @@ tile differs from the validation path by 0.02 m/s on average and 0.6 m/s at most
 by 0.25 m/s on average. Against the 89 station observations of those samples, the mean absolute error of wind speed
 was 2.53 m/s for HRRR, 0.80 for the validation path and 0.81 to 0.83 for Searchlight.
 
-Searchlight has not been run on a GPU from this package, and its output has not been compared with the code the
-paper was run with. Scoring a forecast against station observations is not part of this package.
+On a GPU (one H100) the Topanga case above takes 50 s for Vernier-Det and 57 s for 32 + 32 members, with 3.4 and
+5.7 GB of GPU memory. The eight-sample check was repeated there for Vernier-Det and for the operational Vernier-Prob
+pair, giving each member the validation path's own noise and member-dropout draws: on a sample's tile every member
+equals the validation path's (mean difference 1e-5 m/s in fp32, 0.008 m/s with the command's bf16), and the fair CRPS
+and spread-skill against the station observations are the same (0.508 and 0.99 for wind speed). With the command's
+settings they are 0.518 and 0.96.
+
+Searchlight's output has not been compared with the code the paper was run with. Scoring a forecast against station
+observations is not part of this package.
 
 ## What you need
 
