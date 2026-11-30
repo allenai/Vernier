@@ -1,0 +1,24 @@
+# @package _global_
+# Baseline "U-Net". A convolutional U-Net in place of the transformer, with the same inputs, physics
+# prior, targets and loss as Vernier-Det. It reads the interpolated HRRR fields at 100 m as an input
+# (phys_head.bg_input) instead of HRRR tokens, pads with reflection, and is trained for twice the steps
+# without the spectral loss.
+defaults:
+  - /vernier_det
+  - _self_
+unet:  # replaces the model section; the inputs and the time embeddings are kept
+  model_channels: 96
+  channel_mult: [1, 2, 2, 4]
+  num_res_blocks: 2
+  num_heads: 8
+  head: fine
+  cond_upsample_mode: nearest
+  exclude_inputs: [hrrr]
+  padding_mode: reflect
+phys_head:
+  bg_input: true
+  spec_weight: 0.0
+batch_size: 140
+trainer:
+  max_steps: 8000
+val_schedule: [[1000, 200], [4000, 400], [null, 500]]

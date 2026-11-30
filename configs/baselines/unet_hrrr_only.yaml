@@ -1,0 +1,27 @@
+# @package _global_
+# Baseline "HRRR station correction". The same U-Net with HRRR as its only input: no terrain, no
+# embedding and no physics prior (the mean is the interpolated HRRR), zero padding.
+defaults:
+  - /baselines/unet
+  - _self_
+unet:
+  exclude_inputs: [hrrr, terrain, aef]
+  padding_mode: zeros
+prior:
+  wind_mean: background
+  alpha_net_weights: null
+  H0: 1068.0
+  proj3d_remove: full
+  proj3d_pad_px: 0
+  proj3d_terrain_sigma_px: 0.0
+  speed_k0: 0.0
+  speed_k1: 0.0
+  thermo:
+    gamma_t: 0
+    gamma_td: 0
+    gamma_td_up: null
+    gamma_t_stab: 0
+    gamma_eff_max: 0.0098
+    td_cap: false
+    td_valley_k: 0.0
+    td_valley_d: 150.0
