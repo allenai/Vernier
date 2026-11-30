@@ -27,12 +27,19 @@ import numpy as np
 from vernier.data.release import codec
 
 
+# The only class the templates of a release name: the projection of the grids.
+_TEMPLATE_CLASSES = {("pyproj.crs.crs", "CRS")}
+
+
 class _TemplateUnpickler(pickle.Unpickler):
-    """The templates were pickled by the code that built the release, whose package was named ``wwm``."""
+    """Reads the pickled templates of a store, which may have been downloaded: plain containers, numbers, strings and
+    the classes of :data:`_TEMPLATE_CLASSES`. Any other class is refused, so a store cannot run code on load."""
 
     def find_class(self, module: str, name: str):
-        if module == "wwm" or module.startswith("wwm."):
-            module = "vernier" + module[3:]
+        if (module, name) not in _TEMPLATE_CLASSES:
+            raise pickle.UnpicklingError(
+                f"the templates of this store name {module}.{name}, which a release never does"
+            )
         return super().find_class(module, name)
 
 
