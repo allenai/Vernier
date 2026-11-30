@@ -1,7 +1,7 @@
 """Val-sample figures under ``hrrr_wind_frame: earth``: the quiver panels draw earth-relative
 (u, v) as Lambert grid components, so the renderers rotate them earth->grid at the sample
 centre first; and the surface-embedding panel is labelled by the store it serves
-(AEF vs OlmoEarth). Synthetic arrays, no /weka, no network."""
+(AEF vs OlmoEarth). Synthetic arrays, no data store, no network."""
 
 from __future__ import annotations
 

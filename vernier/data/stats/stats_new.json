@@ -89,7 +89,7 @@
     }
    },
    "meta": {
-    "zarr_path": "/weka/dfive-default/weather/processed/gridded/HRRR_analysis/hrrr_analysis_20170101-20251231.zarr",
+    "zarr_path": "HRRR_analysis/hrrr_analysis_20170101-20251231.zarr",
     "variables": [
      "t2m",
      "td",
@@ -159,7 +159,7 @@
     }
    },
    "meta": {
-    "zarr_path": "/weka/dfive-default/weather/processed/gridded/glo30_terrain_100m_fixed.zarr",
+    "zarr_path": "glo30_terrain_100m_fixed.zarr",
     "variables": [
      "elevation",
      "normal_e",
@@ -245,7 +245,7 @@
     }
    },
    "meta": {
-    "parquet_dir": "/weka/dfive-default/weather/processed/stations/madis-isd/hourly",
+    "parquet_dir": "madis-isd/hourly",
     "suffix": "",
     "kind": "station",
     "variables": [
@@ -8986,7 +8986,7 @@
     }
    },
    "meta": {
-    "parquet_dir": "/weka/dfive-default/weather/processed/stations/madis-isd/hourly",
+    "parquet_dir": "madis-isd/hourly",
     "suffix": "",
     "kind": "station",
     "variables": [
@@ -9055,7 +9055,7 @@
     }
    },
    "meta": {
-    "parquet_dir": "/weka/dfive-default/weather/processed/stations/madis-isd/hourly",
+    "parquet_dir": "madis-isd/hourly",
     "suffix": "",
     "kind": "residual_onfly",
     "from_hrrr": true,
@@ -9110,7 +9110,7 @@
     }
    },
    "meta": {
-    "parquet_dir": "/weka/dfive-default/weather/processed/stations/madis-isd/hourly_analysis_residuals",
+    "parquet_dir": "madis-isd/hourly_analysis_residuals",
     "suffix": "_resid",
     "kind": "residual",
     "variables": [
