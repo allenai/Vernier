@@ -530,14 +530,14 @@ def _structure_member_batch(
 _USAGE = (
     "Usage: python -m vernier.train <config> --data DIR --out DIR [--wandb-project NAME] [key=value ...]\n"
     "  <config>           a config name under configs/ (e.g. `vernier_det`, `vernier_prob_weather`)\n"
-    "  --data DIR         the training data, vernier-training_v1.zarr   (or the VERNIER_RELEASE variable)\n"
+    "  --data DIR         the training data, vernier-training_v1.1.zarr   (or the VERNIER_RELEASE variable)\n"
     "  --out DIR          where run folders are written                 (or the VERNIER_RUNS variable)\n"
     "  --wandb-project N  also log to Weights & Biases, after `wandb login` or with WANDB_API_KEY set\n"
     "  key=value          any config value, e.g. run_name=my_det batch_size=64\n"
     "The variables can be put in a .env file in the working directory (see .env.example).\n"
     "Example:\n"
     "  torchrun --standalone --nproc_per_node=8 -m vernier.train vernier_det \\\n"
-    "      --data /data/vernier-training_v1.zarr --out /scratch/runs run_name=my_det"
+    "      --data /data/vernier-training_v1.1.zarr --out /scratch/runs run_name=my_det"
 )
 
 # Command-line flags and the config overrides they stand for.
@@ -593,7 +593,7 @@ def check_run_paths(cfg: DictConfig) -> None:
     missing = []
     data = OmegaConf.select(cfg, "release.path")
     if not data:
-        missing.append("the training data:  --data /path/to/vernier-training_v1.zarr   (or VERNIER_RELEASE)")
+        missing.append("the training data:  --data /path/to/vernier-training_v1.1.zarr   (or VERNIER_RELEASE)")
     if not cfg.get("log_dir") and not cfg.get("load_dir"):
         missing.append("the output folder:  --out /path/for/run/folders                (or VERNIER_RUNS)")
     if missing:

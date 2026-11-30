@@ -3,7 +3,7 @@
 Every record carries ``hash``: blake2b-64 of the model-ready sample the loader produced at build time. This tool reads
 samples with :class:`~vernier.data.release.reader.MaterializedSampleDataset` and compares their hashes::
 
-    python -m vernier.data.release.verify /path/to/vernier-training_v1.zarr --group spatio_temporal --split train --n 64
+    python -m vernier.data.release.verify /path/to/vernier-training_v1.1.zarr --group spatio_temporal --split train --n 64
 
 Only TRAIN samples of release v1 can be compared. The stored hash of a val / test sample also covers its HRRR-analysis
 reference (``an_ref``), which this reader does not load, and from release v1.1 on the store ships no hashes at all. In
@@ -45,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
     from vernier.data.release.reader import open_dataset
 
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("release", help="the release root (vernier-training_v1.zarr)")
+    ap.add_argument("release", help="the release root (vernier-training_v1.1.zarr)")
     ap.add_argument("--group", default="spatio_temporal", choices=("spatio_temporal", "operational"))
     ap.add_argument("--split", default="train", choices=("train", "val", "test"))
     ap.add_argument("--config", default=None, help="repository config name (default: the group's Vernier-Det config)")

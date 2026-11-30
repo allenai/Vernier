@@ -28,7 +28,7 @@ its run folders; neither has a default:
 
 | | Argument | Or the variable |
 |---|---|---|
-| the training data | `--data /data/vernier-training_v1.zarr` | `VERNIER_RELEASE` |
+| the training data | `--data /data/vernier-training_v1.1.zarr` | `VERNIER_RELEASE` |
 | the output folder | `--out /scratch/runs` | `VERNIER_RUNS` |
 
 The argument wins over the variable. The variables can be set in the environment (the job script, the container) or in
@@ -124,7 +124,7 @@ Or lower `trainer.num_workers`, `trainer.prefetch_factor`, `val.num_workers` and
 #SBATCH --time=24:00:00
 #SBATCH --requeue
 
-export VERNIER_RELEASE=/data/vernier-training_v1.zarr
+export VERNIER_RELEASE=/data/vernier-training_v1.1.zarr
 export VERNIER_RUNS=/scratch/runs
 export VERNIER_RUN_TS=job$SLURM_JOB_ID   # the same after a requeue, so the run resumes
 torchrun --standalone --nproc_per_node=8 -m vernier.train vernier_det run_name=my_det
@@ -140,5 +140,5 @@ The run's saved config names the data folder of the machine it was trained on; a
 is somewhere else:
 
 ```bash
-python -m vernier.validate /scratch/runs/<run> --data /data/vernier-training_v1.zarr val.rescore=final.pt
+python -m vernier.validate /scratch/runs/<run> --data /data/vernier-training_v1.1.zarr val.rescore=final.pt
 ```
