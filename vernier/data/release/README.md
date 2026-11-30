@@ -100,7 +100,7 @@ the spread–skill ratio (SSR) and member R_pair of the 64-member ensemble. ws i
 
 * MAE and fCRPS agree to within 0.6%, except the direction MAE of Vernier-Det with the spectral loss, which is 1.3%
   higher.
-* SSR and R_pair agree to within 0.015.
+* SSR and R_pair agree to within 0.016.
 * Table 2 reports no direction error for Vernier-Det.
 * The v1 rows were trained before the network removal. The v1.1 rows were trained on v1.1 with this repository's
   code and scored on the v1.1 test splits; so far Vernier-Det of both tables.
