@@ -13,8 +13,19 @@ follows `noise_key` as described below, and the HRRR download is planned, cached
 stand-in for the archive). One real case was run on CPU with the released weights: a 40 km domain around Topanga,
 California (408 × 408 pixels, 8,253 tokens), valid 7 January 2025, 15 UTC, from the HRRR forecast started at 00 UTC.
 Vernier-Det took 2 minutes and a 32-member ensemble of two Vernier-Prob checkpoints 16 minutes, on a 180-core
-machine. Searchlight has not been run on a GPU from this package, and its output has not been compared with the
-code the paper was run with. Scoring a forecast against station observations is not part of this package.
+machine.
+
+The inputs were checked against the data release on eight samples of the operational test set (leads 3 to 48 h).
+HRRR fetched from the archive equals the HRRR stored with each sample: the six scalar fields bit for bit, and the
+earth-relative wind to 2e-6 m/s. On a sample's own tile, Searchlight reads the same inputs as the validation path
+and, with the tile's own physics prior and the training token positions, gives the same fields (mean difference
+below 1e-4 K and 1e-5 m/s). With the command's settings (true token positions, physics prior on its own tiles) the
+tile differs from the validation path by 0.02 m/s on average and 0.6 m/s at most; in a 44 km domain around the tile,
+by 0.25 m/s on average. Against the 89 station observations of those samples, the mean absolute error of wind speed
+was 2.53 m/s for HRRR, 0.80 for the validation path and 0.81 to 0.83 for Searchlight.
+
+Searchlight has not been run on a GPU from this package, and its output has not been compared with the code the
+paper was run with. Scoring a forecast against station observations is not part of this package.
 
 ## What you need
 
