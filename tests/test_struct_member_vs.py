@@ -75,6 +75,22 @@ def test_member_r_all_matches_single_member_struct():
     assert not [k for k in out if "/m0_" in k or "/mem_e" in k]
 
 
+def test_member_r_sub_is_the_mean_of_each_members_r_sub():
+    """The paper's Member R_pair: each member's R_sub (bands below 3 km), averaged over the members."""
+    obs, mask, members = _fields(k=4)
+    out = _member_out(obs, mask, members)
+    for gn in NAMES:
+        per = []
+        for m in members:
+            single = _pooled(station_structure_sums(obs, mask, GROUPS, NAMES, res_m=RES_M, bands=BANDS, gen=m))
+            finalize_structure_metrics(single)
+            per.append(single[f"val/struct/{gn}/r_sub"])
+        assert out[f"val_ens_member/struct/{gn}/r_sub_mean"] == pytest.approx(sum(per) / len(per), abs=1e-6)
+        assert out[f"val_ens_member/struct/{gn}/r_sub_mean"] != pytest.approx(
+            out[f"val_ens_member/struct/{gn}/r_all_mean"], abs=1e-6
+        )
+
+
 def test_variogram_score_matches_brute_force():
     obs, mask, members = _fields(k=3, seed=1)
     out = _member_out(obs, mask, members)

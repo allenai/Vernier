@@ -834,6 +834,8 @@ def finalize_member_structure_metrics(out: dict[str, float]) -> None:
     * ``corr_mean@<tag>`` — the mean over members of each member's own pair-difference correlation in the band;
     * ``r_all_mean`` / ``r_all_std`` — the mean / std (over members) of each member's R_all, the EQUAL-weight mean
       of its band correlations over :data:`R_ALL_BUCKETS` (when every bucket was scored);
+    * ``r_sub_mean`` — the mean over members of each member's R_sub, the same over :data:`R_SUB_BUCKETS` (the bands
+      below 3 km): the paper's Member R_pair;
     * ``vs`` — the variogram score's EQUAL-weight mean over :data:`R_ALL_BUCKETS` (``vs@<tag>`` stays per band);
     * ``<namespace>/uv/{r_all_mean,vs}`` — the mean of the u10 and v10 values, as ``struct/uv/r_all``.
 
@@ -874,6 +876,13 @@ def finalize_member_structure_metrics(out: dict[str, float]) -> None:
             mu = sum(r_all) / len(r_all)
             out[f"{pre}/r_all_mean"] = mu
             out[f"{pre}/r_all_std"] = math.sqrt(sum((r - mu) ** 2 for r in r_all) / max(1, len(r_all) - 1))
+        r_sub = [
+            sum(d[t] for t in R_SUB_BUCKETS) / len(R_SUB_BUCKETS)
+            for d in r_by_member.values()
+            if all(t in d for t in R_SUB_BUCKETS)
+        ]
+        if r_sub:
+            out[f"{pre}/r_sub_mean"] = sum(r_sub) / len(r_sub)
         vkeys = [f"{pre}/vs@{t}" for t in R_ALL_BUCKETS]
         if all(k in out for k in vkeys):
             out[f"{pre}/vs"] = sum(out[k] for k in vkeys) / len(vkeys)
