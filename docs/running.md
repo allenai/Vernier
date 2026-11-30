@@ -59,7 +59,8 @@ the run folder.
 
 Optional. Log in once with `wandb login`, or set `WANDB_API_KEY` in the environment or in `.env`; then add
 `--wandb-project <name>` (and `logger.entity=<your team>`, or `WANDB_ENTITY`). The trainer checks for the login before
-it starts and stops with a message when there is none. Never pass the key on the command line: it would show in the
+it starts and stops with a message when there is none. With W&B on, each validation also logs sample figures; without
+it no figure is rendered. Never pass the key on the command line: it would show in the
 process list and the shell history.
 
 ### Batch size and precision
