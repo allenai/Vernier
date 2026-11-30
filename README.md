@@ -79,16 +79,17 @@ The folder of the new file is then a run folder for `vernier.validate`, and the 
 
 ## Forecast a region
 
-Searchlight runs a trained model over a region of any size, one forward pass per forecast hour:
+Searchlight runs a trained model over a region of any size, one forward pass per forecast hour. It downloads the
+HRRR forecast itself and reads terrain and embedding from the data release:
 
 ```bash
+pip install 'vernier[hrrr]'      # once: the GRIB decoder for the HRRR download
 python -m vernier.searchlight /models/vernier-prob-hrrr-ops --region region.geojson \
-    --hrrr hrrr_forecast.zarr --terrain terrain.zarr --embedding oe64.zarr \
-    --init 2025-01-07T12 --leads 1:24 --members 32 --out /scratch/forecast
+    --init 2025-01-07T00 --valid 2025-01-07T15 --members 32 --out /scratch/forecast
 ```
 
-[docs/searchlight.md](docs/searchlight.md) describes the inputs, ensembles of two checkpoints and `--noise-key`, which
-keeps each member coherent across the lead times of a forecast.
+[docs/searchlight.md](docs/searchlight.md) describes the inputs and outputs, ensembles of two checkpoints and
+`--noise-key`, which keeps each member coherent across the lead times of a forecast.
 
 ## Tests
 

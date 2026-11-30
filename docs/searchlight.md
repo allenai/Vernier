@@ -8,55 +8,88 @@ its output has no seams.
 Searchlight works with Vernier-Det (one field) and Vernier-Prob (an ensemble).
 
 **What has been tested.** The code is covered by tests on small synthetic stores, on CPU: a domain of the training
-size gives the same result as the ordinary forward, the sparse attention mask equals a dense mask, and the member
-noise follows `noise_key` as described below. This package has not yet been run on a GPU with the released weights
-and real data. Scoring a forecast against station observations is not part of this package: the data release holds
-observations only inside its training and test tiles.
+size gives the same result as the ordinary forward, the sparse attention mask equals a dense mask, the member noise
+follows `noise_key` as described below, and the HRRR download is planned, cached and decoded as described (with a
+stand-in for the archive). One real forecast was run on CPU with the released weights: a 40 km domain around
+Topanga, California, from the HRRR forecast of 7 January 2025, 00 UTC. Searchlight has not been run on a GPU from
+this package. Scoring a forecast against station observations is not part of this package.
 
 ## What you need
 
-| Input | Argument | What it is |
+| Input | Argument | Where it comes from |
 |---|---|---|
 | Checkpoint | first argument | A folder holding `final.pt` and `cfg.yaml`, such as a released `vernier-prob-hrrr-ops`, or a `.pt` file. |
 | Region | `--region` | A GeoJSON polygon in longitude and latitude (EPSG:4326). |
-| HRRR forecasts | `--hrrr` | A Zarr store of HRRR forecasts on the HRRR 3 km grid. |
-| Terrain | `--terrain` | A Zarr store of the 100 m terrain. |
-| Embedding | `--embedding` | A Zarr store of the 100 m OlmoEarth embedding. |
+| Time | `--init`, and `--valid` or `--leads` | The HRRR initialisation and the valid times, or lead hours, to forecast (UTC). |
+| HRRR forecast | downloaded | Fetched from the public HRRR archive. `--hrrr STORE` reads a store you already have instead. |
+| Terrain and embedding | `--data` or `$VERNIER_RELEASE` | Read from the data release: `<store>/static/terrain.zarr` and `<store>/static/oe64.zarr`. `--terrain` and `--embedding` name other stores. |
 
-No path has a default. The stores must cover the region and a margin around it: the model reads a few HRRR cells
-beyond the region, and the physics prior is solved on tiles at least 24 km wide. When a store is too small, the
-reader stops with an error that names it.
+Downloading HRRR needs a GRIB decoder, which is an optional dependency:
 
-The stores have the layout the model was trained on. The checkpoint's config (`cfg.yaml`, under `dataset.datasets`)
-lists the variables each one must hold:
+```bash
+pip install 'vernier[hrrr]'      # or: uv sync --extra hrrr
+```
 
-- **HRRR forecasts**: dimensions `init_time`, `lead_hour`, `y`, `x`. Variables `t2m`, `td`, `u10`, `v10`,
-  `cloud_cover`, `skin_t`, `sp` and `soil_moisture`. The released models use earth-relative winds, and HRRR winds
-  are relative to its grid: the store must carry the GRIB grid attributes (`grib_grid_attrs`, with
-  `GRIB_uvRelativeToGrid: 1`). The winds are then rotated when read, or taken from the copies `u10_earth` and
-  `v10_earth` when the store has them.
-- **Terrain**: dimensions `y`, `x` on the 100 m grid, in the HRRR Lambert projection. Variables `elevation`, `slope`
-  and `aspect_earth` (tagged `frame: earth`).
-- **Embedding**: dimensions `year`, `band` (64), `y`, `x` on the same 100 m grid. Variable `embedding`.
-
-The data release holds terrain and embedding only where its samples lie, and no HRRR fields outside its samples, so
-it cannot serve a new region. Where full stores will be published is not decided yet.
+Without it the command stops and says so.
 
 ## Run a forecast
 
 ```bash
 python -m vernier.searchlight /models/vernier-prob-hrrr-ops \
-    --region palisades.geojson \
-    --hrrr /data/hrrr_forecast.zarr --terrain /data/terrain.zarr --embedding /data/oe64.zarr \
-    --init 2025-01-07T12 --leads 1:24 --members 32 \
-    --out /scratch/palisades
+    --data /data/vernier-training_v1.zarr --region topanga.geojson \
+    --init 2025-01-07T00 --valid 2025-01-07T15 --members 32 \
+    --out /scratch/topanga
 ```
 
-`--init` is the start of an HRRR forecast (UTC); repeat it for several forecasts. `--leads` are the forecast hours to
-produce: a list (`6,12,18`) or an inclusive range (`1:24`, `0:48:3`). The output folder must not exist.
+`--init` is the start of an HRRR forecast (UTC). `--valid` is a time to forecast; repeat it for several. `--leads`
+says the same in hours after the initialisation: a list (`6,12,18`) or an inclusive range (`1:24`, `0:48:3`). Give
+`--valid` or `--leads`, not both. `--init` can be repeated too. A finished forecast is never overwritten.
 
 The model runs on the smallest square that holds the region, aligned to the model's 8-pixel patches. Pixels outside
 the polygon are stored as missing.
+
+### HRRR from the archive
+
+The command reads HRRR from the public archive (`noaa-hrrr-bdp-pds` on AWS, no account needed). For each
+initialisation and lead it downloads only the eight fields the model reads: 2 m temperature and dew point, 10 m
+wind, surface pressure, skin temperature, total cloud cover and soil moisture availability. Their byte ranges are
+taken from the file's `.idx` index, so about 12 MB of each 160 MB file is fetched. Only the leads asked for are
+fetched.
+
+The downloaded messages are kept in `--hrrr-cache` (default `<out>/hrrr_cache`) and reused by later runs that point
+at the same folder. They are decoded into `hrrr_forecast.zarr` in that folder, on the full HRRR grid. HRRR winds are
+relative to its grid; the store keeps them so, with the grid's GRIB attributes, and the loader rotates them to
+earth-relative winds as it does for the training data.
+
+HRRR runs started at 00, 06, 12 and 18 UTC reach 48 h; the others reach 18 h. Asking for a forecast that the archive
+does not hold stops with a message that names it.
+
+To use your own store, pass `--hrrr STORE`. It needs the dimensions `init_time`, `lead_hour`, `y`, `x`, the
+variables `t2m`, `td`, `u10`, `v10`, `cloud_cover`, `skin_t`, `sp` and `soil_moisture`, a two-dimensional
+`longitude`, and the attribute `grib_grid_attrs` (with `GRIB_uvRelativeToGrid: 1`) when the winds are relative to
+the grid.
+
+### Terrain and embedding from the data release
+
+The data release holds terrain and embedding only where its training and test samples lie. Before reading
+anything, the command checks that every chunk the domain needs is stored. If not, it stops and says how many chunks
+are missing and where (projected metres and approximate latitude and longitude):
+
+```text
+The terrain store <store> does not cover the domain: <n> of the <m> chunks it needs are not stored, within
+x <west> to <east> m, y <south> to <north> m (about <lat> to <lat> N, <lon> to <lon> E). ...
+```
+
+The terrain must also cover the tiles of the physics prior, which reach up to 24 km beyond a small region.
+
+The embedding has one layer per year. The year is picked by the rule of the training loader, from the checkpoint's
+config (`month_threshold: 8`): a forecast valid from January to August uses the previous year's embedding, one valid
+from September to December uses that year's, and the result is limited to the years in the store (2017 to 2025 in
+the release). A forecast valid on 7 January 2025 uses 2024. The year used is printed and recorded in the output.
+
+A store given with `--terrain` holds `elevation`, `slope`, `aspect` and `aspect_earth` (tagged `frame: earth`) on
+the 100 m grid, in the HRRR Lambert projection. One given with `--embedding` holds `embedding` with dimensions
+`year`, `band` (64), `y`, `x`.
 
 ### Output
 
@@ -65,11 +98,29 @@ the polygon are stored as missing.
 - `<variable>` with dimensions `init`, `lead`, `member`, `y`, `x`;
 - `<variable>_mean` and `<variable>_std` over the members;
 - the group `physics`: the wind of the physics prior, before the network's correction;
-- with `--save-hrrr`, the group `hrrr`: the HRRR wind interpolated to the 100 m grid.
+- with `--save-hrrr` or `--plots`, the group `hrrr`: the HRRR wind interpolated to the 100 m grid.
 
 Temperatures are in kelvin and winds in m/s. `x` and `y` are in metres in the HRRR Lambert projection (attribute
-`crs_wkt`). The store's attributes record the checkpoints, their SHA-256, the seed, `noise_key` and the physics
-options. `metrics.json` lists the timing of each forecast hour. `--plots` also writes PNG maps and spectra.
+`crs_wkt`). The store's attributes record the checkpoints, their SHA-256, the seed, `noise_key`, the embedding year
+and the physics options. `metrics.json` lists the timing of each forecast hour.
+
+`--save-npz` also writes one file per forecast hour, `<out>/<init>_L<lead>/fields.npz`, cut to the bounding box of
+the region:
+
+| Array | Shape | Content |
+|---|---|---|
+| `members` | member, variable, y, x | every member |
+| `mean`, `spread` | variable, y, x | mean and standard deviation over the members |
+| `background` | variable, y, x | HRRR interpolated to the 100 m grid |
+| `physics` | 2, y, x | u and v of the physics prior |
+| `mask` | y, x | inside the region |
+| `x`, `y`, `variables` | | coordinates (projected metres) and variable names |
+| `init_time`, `lead_hour`, `valid_time`, `crs` | | time and projection |
+
+`--plots` writes PNG maps of every forecast hour under `<out>/<init>_L<lead>/images/`: `mean/`, `member_000/` and
+`stdev/` hold one map per variable (`wind_speed.png`, `t2m.png`, `td.png`, `u10.png`, `v10.png`) and a map of wind
+vectors; `physics/` and `hrrr/` hold the wind of the prior and of HRRR. All hours share one colour scale per
+variable. `--plot-members` adds every member. Spectra are written beside them.
 
 The members of one forecast hour are held in host memory before they are written: 32 members on a 1000 × 1000 pixel
 domain take about 1 GB, and the size grows with the area.
