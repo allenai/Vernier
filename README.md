@@ -5,8 +5,9 @@ Learning to resolve subkilometer surface weather from observations.
 Vernier corrects HRRR forecasts of 10 m wind, 2 m temperature and dew point to a 100 m grid, trained on weather-station
 observations. Vernier-Det gives one field; Vernier-Prob gives an ensemble.
 
-> **Status: extraction in progress.** Training and validation of Vernier-Det and Vernier-Prob run from the materialized
-> data release. Searchlight inference, the baselines and the paper scripts are not here yet.
+> **Status: extraction in progress.** Vernier-Det, Vernier-Prob, the ablation rows and the trained baselines (U-Net,
+> CorrDiff) train and validate from the materialized data release. Searchlight inference, ConvCNP, the other baselines
+> and the paper scripts are not here yet.
 
 ## Install
 

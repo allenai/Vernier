@@ -418,27 +418,6 @@ val:
   keep_roi_halo_m: null
   station_export_dir: null
   station_export_members: true
-  searchlight:
-    enabled: false
-    domain_km: 50.0
-    domain_px: 0
-    fov_px: 0
-    group_px: 64.0
-    physics_mode: tiled
-    physics_tile_px: 0
-    physics_stride: 0
-    physics_blend: interior
-    member_batch: 0
-    amp: false
-    attn_fp32: null
-    conv_chunk_px: 0
-    dense: false
-    registered_rope: nominal
-    tol: 0.0001
-    coarse_tol: 0.002
-    stitched_prior: false
-    report_every: 50
-    max_fallback_frac: 0.01
   rescore_tag: rescore
   rescore_step: null
 test:
@@ -530,21 +509,10 @@ forecast_corrector:
   rope_anchor: centre
   lead_hour: start
 phys:
-  weight: 0.0
   target: prior
-  reduction: l2
-  lam_div: 1.0
-  lam_curl: 1.0
   warmup_steps: 0
   t_max: 1.0
   t_power: 2
-  station_huber_delta: 0.0
-  band_weights:
-  - 0
-  - 1
-  - 1
-  - 1
-  - 1
 ws:
   weight: 0.0
   t_power: 2
