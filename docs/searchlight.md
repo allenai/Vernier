@@ -10,9 +10,11 @@ Searchlight works with Vernier-Det (one field) and Vernier-Prob (an ensemble).
 **What has been tested.** The code is covered by tests on small synthetic stores, on CPU: a domain of the training
 size gives the same result as the ordinary forward, the sparse attention mask equals a dense mask, the member noise
 follows `noise_key` as described below, and the HRRR download is planned, cached and decoded as described (with a
-stand-in for the archive). One real forecast was run on CPU with the released weights: a 40 km domain around
-Topanga, California, from the HRRR forecast of 7 January 2025, 00 UTC. Searchlight has not been run on a GPU from
-this package. Scoring a forecast against station observations is not part of this package.
+stand-in for the archive). One real case was run on CPU with the released weights: a 40 km domain around Topanga,
+California (408 × 408 pixels, 8,253 tokens), valid 7 January 2025, 15 UTC, from the HRRR forecast started at 00 UTC.
+Vernier-Det took 2 minutes and a 32-member ensemble of two Vernier-Prob checkpoints 16 minutes, on a 180-core
+machine. Searchlight has not been run on a GPU from this package, and its output has not been compared with the
+code the paper was run with. Scoring a forecast against station observations is not part of this package.
 
 ## What you need
 
