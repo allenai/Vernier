@@ -42,7 +42,7 @@ def test_rung_boundaries_are_inclusive():
 
 def test_standalone_validator_follows_the_inline_val_schedule(tmp_path):
     """A SEPARATE validator job must reproduce the INLINE cadence, not validate every
-    checkpoint the trainer happens to write (2026-09-01: the FM arms ran a standalone
+    checkpoint the trainer happens to write (the FM arms ran a standalone
     validator at the trainer's uniform save_every=200, over-sampling late and
     under-sampling early vs the regression runs' val_schedule)."""
     from omegaconf import OmegaConf
@@ -79,16 +79,14 @@ def test_standalone_validator_follows_the_inline_val_schedule(tmp_path):
 
 
 def test_ddp_timeout_honors_the_env_var(monkeypatch):
-    """WWM_DDP_TIMEOUT_MIN must actually reach init_process_group. Every launch command
-    in the 2026-08 campaign passed it while ddp.py hardcoded 30 min, so both FM trainers
-    were killed by the NCCL watchdog when weka contention stretched a step past 30 min
-    (2026-09-01)."""
+    """VERNIER_DDP_TIMEOUT_MIN must actually reach init_process_group: with a hardcoded
+    30 min, the NCCL watchdog kills a run whose slowest step takes longer."""
     from vernier.ddp import ddp_timeout_min
 
-    monkeypatch.delenv("WWM_DDP_TIMEOUT_MIN", raising=False)
+    monkeypatch.delenv("VERNIER_DDP_TIMEOUT_MIN", raising=False)
     assert ddp_timeout_min() == 30  # default unchanged
-    monkeypatch.setenv("WWM_DDP_TIMEOUT_MIN", "120")
+    monkeypatch.setenv("VERNIER_DDP_TIMEOUT_MIN", "120")
     assert ddp_timeout_min() == 120
     for bad in ("", "abc", "0", "-5"):  # never shrink below the default on junk
-        monkeypatch.setenv("WWM_DDP_TIMEOUT_MIN", bad)
+        monkeypatch.setenv("VERNIER_DDP_TIMEOUT_MIN", bad)
         assert ddp_timeout_min() == 30, bad

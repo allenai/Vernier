@@ -1,4 +1,4 @@
-"""Unknown ``prior`` / ``prior.thermo`` / ``phys_head`` keys are REFUSED (2026-10-19 training-path audit, M6).
+"""Unknown ``prior`` / ``prior.thermo`` / ``phys_head`` keys are REFUSED.
 
 build_prior_spec reads every constant with ``.get(key, default)``, so a misspelled key in a
 prior_catalog entry used to be ignored and the run trained at the old constant. The allow-list is

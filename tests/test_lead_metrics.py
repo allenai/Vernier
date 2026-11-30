@@ -105,7 +105,7 @@ def test_lead_step_lines_compressed():
 
 def test_lead_series_crps_moved_to_ens_lead_time():
     """crps moved from `{split}_lead_time/<var>/phys/crps/<label>` to `{split}_ens_lead_time/
-    <var>/crps/<label>` 2026-09-02 (the val_ens/ rename) — both the NEW flattened shape and
+    <var>/crps/<label>` (the val_ens/ rename) — both the NEW flattened shape and
     the OLD (pre-rename) one fold into the SAME `phys/crps_by_lead` panel, so a run's
     history stays one continuous line across the rename boundary."""
     lab0, lab5 = _LEAD_LABELS[0], _LEAD_LABELS[5]
@@ -123,7 +123,7 @@ def test_lead_series_crps_moved_to_ens_lead_time():
 
 def test_is_lead_bucket_key_covers_ens_lead_time():
     """The wandb-scalar-log filter must also catch the ens_lead_time crps keys (else the
-    2026-09-02 rename would leak per-bucket clutter into the live scalar log)."""
+    val_ens/ rename would leak per-bucket clutter into the live scalar log)."""
     assert is_lead_bucket_key("val_ens_lead_time/u10/crps/L01-06")
     assert is_lead_bucket_key("test_ens_lead_time/t2m/crps/L37-48")
     assert not is_lead_bucket_key("val_ens_lead_time/u10/crps_by_lead")  # figures pass through

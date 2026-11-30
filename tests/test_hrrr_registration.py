@@ -1,4 +1,4 @@
-"""Registered HRRR lift (hrrr_registered, 2026-10-05) and the exact residual baseline (bg_lift).
+"""Registered HRRR lift (hrrr_registered) and the exact residual baseline (bg_lift).
 
 The legacy pipeline formed the residual target with one HRRR lift (the whole coarse fetch upsampled
 onto the whole fetch window, before the crop) and de-residualized / built the prior with another
@@ -258,7 +258,7 @@ def test_missing_coarse_cell_never_leaks_into_a_kept_station_baseline(halo):
     """A missing coarse cell is zero-filled (0 K) before the bicubic lift, so every fine cell whose
     kernel reaches it must leave supervision. The signed check ``lift(finite) >= 1`` let through the
     cells where the hole sits in a NEGATIVE lobe (there ``lift(finite) = 1 + |w| > 1``) and kept
-    ``obs - (baseline + |w| * 280 K)`` as their residual (2026-11-01 audit: 32 K at worst)."""
+    ``obs - (baseline + |w| * 280 K)`` as their residual (32 K at worst)."""
     n = 5 + 2 * halo
     k = torch.arange(n, dtype=torch.float64)
     clean = (280.0 + 0.4 * k[None, :] - 0.3 * k[:, None]).reshape(1, 1, n, n).float()

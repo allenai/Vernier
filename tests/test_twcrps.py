@@ -382,7 +382,7 @@ def test_strata_ens_mean_is_the_det_twin():
 
 def test_strata_ssr_pools_spread_skill_sums():
     """ssr=True pools the member variance (ddof 1), the ensemble-mean squared error and K per stratum, the sums
-    _combine_val_metrics turns into <base>/{spread,ens_rmse,spread_skill}/<label> (owner 2026-11-14)."""
+    _combine_val_metrics turns into <base>/{spread,ens_rmse,spread_skill}/<label>."""
     from vernier.train import accum_strata_crps
 
     g = torch.Generator().manual_seed(5)

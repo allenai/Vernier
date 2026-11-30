@@ -1,5 +1,5 @@
 """``_val_sample_batch``: a regressor without an FGN ensemble validates at the FULL val.batch_size
-(2026-10-19 training-path audit, M4: deterministic runs divided by val.crps_members=4 and ran
+(deterministic runs once divided by val.crps_members=4 and ran
 inline val at batch 40 instead of 160). The split mirrors the in-loop ``do_crps`` gate."""
 
 from __future__ import annotations

@@ -3,7 +3,6 @@
 The model still predicts u/v. W2 uses speed and circular direction CRPS; W3
 uses vector ES plus speed CRPS. W4 uses frozen-prior-weighted direction CRPS;
 W5 scores a polar lift with ES plus speed CRPS. Only legacy W2 has a calm gate.
-See wiki/losses.md for scales, count pooling, and scoring-rule references.
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 """Ensemble wind-direction fair CRPS on observed non-calm winds (obs speed >= 1.6 m/s).
 
-Port of Ando's ``val_non_calm/ens/dir/crps`` (``vernier/non_calm_metrics.py`` + ``vernier/wind_crps.py``
-``circular_fair_crps_map`` at e88babcc), so a model scored on this branch reports the same number
+The same score as ``val_non_calm/ens/dir/crps`` (``vernier/non_calm_metrics.py`` + ``vernier/wind_crps.py``
+``circular_fair_crps_map``), so a model scored here reports the same number
 as Vernier-Prob's Table 2 direction fCRPS. Logged here as ``val_ens/dir/crps`` (degrees) with
 ``val_ens/dir/count`` = the scored station-hours.
 """

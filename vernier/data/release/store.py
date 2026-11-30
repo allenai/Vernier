@@ -45,7 +45,7 @@ class ReleaseSplit:
     elements, ~1-3k samples), so each access loads ``window`` consecutive rows of every array of a group at once and
     serves the following rows from memory. The loaders read contiguous runs (a training batch is a contiguous slice of
     the index-addressed stream; a fixed eval set is strided by world size), so a batch costs about one chunk decode per
-    array instead of one per sample (0.85 s/sample record reads on the 11.2M train split before, 2026-11-21)."""
+    array instead of one per sample (0.85 s/sample record reads on the 11.2M train split before)."""
 
     def __init__(self, root: str | Path, split: str, window: int = 1024, children: tuple[str, ...] | None = None):
         import zarr

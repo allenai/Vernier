@@ -1,4 +1,4 @@
-"""The physics-head sample figure (see wiki/physics/head/wind_head.md, "The sample figure").
+"""The physics-head sample figure.
 
 Three CONCEPTUAL rows, drawn so the boundaries are visible rather than implied:
 
@@ -260,7 +260,7 @@ def render_phys_sample(
     field, whose mask is ``(C, H, W)`` or ``(1, H, W)`` (broadcast across variables).
     Absent panels — HRRR_an outside the validator, WindNinja without that child, the
     proposal under ``simple_1pass`` or the solver-off control — are simply left out and
-    the LAYOUT COLLAPSES around them (2026-08-26): empty conceptual columns disappear and
+    the LAYOUT COLLAPSES around them: empty conceptual columns disappear and
     each column's sub-rows compact upward, so every run's figure shows exactly its own
     cells (declared ``ccol``/``srow`` give the ORDERING, not fixed positions).
 

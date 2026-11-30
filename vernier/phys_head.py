@@ -1,4 +1,4 @@
-"""Train-side glue for the PHYSICS-MEAN wind recipe (wiki/physics/head/wind_head.md).
+"""Train-side glue for the PHYSICS-MEAN wind recipe.
 
 The PHYSICS lives in :mod:`vernier.physics.wind_head` (pure torch, frozen, no Hydra). This
 module is everything Hydra- and training-shaped, kept out of ``train.py``:
@@ -31,11 +31,8 @@ penalizes the wind velocity's departure from the zero-residual endpoint
 (:func:`phys_head_fm_losses`), gated by ``phys.{t_max,t_power,warmup_steps}``.
 ``prior.gain`` (the legacy matching-loss reference over-drive) is never used.
 
-The module (and the ``phys_head`` config key) keep their historical name: the three
-trainable-head variants (simple_1pass / proposal_1pass / 2pass), artificial stations,
-station-pair losses, the pre-solve regularizers and the solver-off control lived here
-until the physics_mean merge and can be resurrected from branch
-``andos/20260821/wf3d-runaway`` (pre-trim tip ``be3817d``).
+The module (and the ``phys_head`` config key) keep their historical name: earlier
+trainable-head variants lived here and are not part of this package.
 """
 
 from __future__ import annotations
@@ -189,7 +186,7 @@ def apply_phys_head(cfg: DictConfig, overrides: list[str] | None = None) -> None
         if out_vars != ["u10", "v10", "t2m", "td"]:
             raise ValueError(f"phys_head.temperature_mode needs [u10, v10, t2m, td] output variables, got {out_vars}")
     elif not {"u10", "v10"} <= set(out_vars):
-        # NO-WIND layout (2026-10-27, the thermo-only ceiling arm, e.g. [t2m, td]): no wind channel at all, so no
+        # NO-WIND layout (the thermo-only ceiling arm, e.g. [t2m, td]): no wind channel at all, so no
         # wind solve; every output's mean is the thermo prior (or the background). Needs the wind prior off and the
         # deterministic path; a lone wind component is still an error.
         if {"u10", "v10"} & set(out_vars):
@@ -322,7 +319,7 @@ def apply_phys_head(cfg: DictConfig, overrides: list[str] | None = None) -> None
         # stream carries encode(A)"): cloned from xt exactly like the frozen-μ stream.
         _inject_pmean_stream(cfg)
 
-    # -- prior_input_only / bg_input (the UNet revisit on the registered HRRR, 2026-10-07) --
+    # -- prior_input_only / bg_input (the UNet revisit on the registered HRRR) --
     # prior_input_only: encode(A) stays the primary INPUT but is NOT the delivered mean — the
     # output is background + correction, so the prior is just another input channel.
     # bg_input: the exact 100 m HRRR lift (`bg_lift`, the residual target's own baseline) enters the
@@ -390,8 +387,7 @@ def _dedup_an_store_children(cfg: DictConfig) -> None:
     """conditioner=hrrr_an: the hrrr_cond aux child follows the hrrr child onto the
     ANALYSIS store, where the prior's hrrr_cloud/hrrr_thermo children already live —
     cloud_cover/t2m/skin_t would be fed twice from ONE zarr and fm_loader's
-    _check_disjoint_source_vars fail-fasts at loader build (2026-08-24 propfix launch,
-    invisible to compose). Those children are inert unless a thermo/cloud knob is on —
+    _check_disjoint_source_vars fail-fasts at loader build (invisible to compose). Those children are inert unless a thermo/cloud knob is on —
     prior_extra_dataset_keys is the single gate — so drop the dead ones; if a knob IS on
     the collision is real: trim hrrr_cond_vars instead. Idempotent (pop of absent keys)."""
     from vernier.train import prior_extra_dataset_keys
@@ -453,7 +449,7 @@ def _apply_stream_toggles(cfg: DictConfig, ph) -> None:
     configurable; ``rough_stream`` is the older sibling with its own block). All default
     to today's behavior: terrain + hrrr_cond on, AEF absent.
 
-      * ``terrain_stream=false`` (2026-09-23) drops the terrain stream from the MODEL only:
+      * ``terrain_stream=false`` drops the terrain stream from the MODEL only:
         the backbone no longer sees elevation, but the dataset child stays and
         ``prior_physics_inputs`` falls back to ``batch["terrain"]`` for the elevation
         field and the target grid, so the lapse / mesh physics is unchanged. The ablation
@@ -462,7 +458,7 @@ def _apply_stream_toggles(cfg: DictConfig, ph) -> None:
       * ``aef_stream`` (default false) keeps/drops the 64-ch AEF embedding stream — a
         model-visible 100 m static context, composed into the phys model/dataset configs
         and DROPPED here when off (child included, so default runs never read the AEF
-        zarr). Wired 2026-08-27 for the physmean +AEF arms (skill/an +0.03).
+        zarr).
       * ``aux_stream=false`` drops the ``hrrr_cond`` auxiliary-conditioner stream + child.
     """
     if not bool(ph.get("terrain_stream", True)):
@@ -671,13 +667,12 @@ def build_phys_head_spec(cfg: DictConfig, prior_spec: dict | None, raw_model, *,
     from vernier.temperature_targets import temperature_spec
 
     spec["temperature"] = temperature_spec(cfg)
-    # phys_head.spec_vars (decoder-simple key, merged 2026-11-04): main's ceiling (wind_spectral_excess) covers the
-    # u10/v10 pair only; the t2m / td groups (thermo spectral ceiling) were not ported, so they are refused while on.
+    # phys_head.spec_vars: the spectral ceiling (wind_spectral_excess) covers the u10/v10 pair only; the t2m / td
+    # groups (a thermo spectral ceiling) are not part of this package, so they are refused while on.
     spec_vars = [str(v) for v in (ph.get("spec_vars") or ["wind"])]
     if spec_w > 0 and spec_vars != ["wind"]:
         raise ValueError(
-            f"phys_head.spec_vars={spec_vars}: only the wind spectral ceiling is on main (the thermo ceiling lives on "
-            "yawenz/20261030-decoder-cterm-bottleneck)"
+            f"phys_head.spec_vars={spec_vars}: only the wind spectral ceiling is implemented (spec_vars=['wind'])"
         )
     if uv_idx is None:
         if float(spec.get("spec_w", 0.0)) > 0:
@@ -1293,7 +1288,7 @@ def spectral_excess(
 
     ``diag``: ``spec/<name>_excess_raw`` = mean ``ln(P_gen / P_prior)`` (no tau, no relu) and one entry per band."""
     if final_z.ndim == base_z.ndim + 1:  # FGN members (K, B, ...): cap the ENSEMBLE MEAN's spectrum, never a member's
-        final_z = final_z.mean(0)  # (Ando's adopted form, d6d220bf: a per-member ceiling would shrink the spread)
+        final_z = final_z.mean(0)  # (a per-member ceiling would shrink the spread)
     excess, ratio = spectral_excess_rows(
         final_z,
         base_z,
@@ -1572,7 +1567,7 @@ def phys_head_fm_losses(
 ):
     """``(struct_term_or_None, log)`` for one FM step.
 
-    MEAN-REFERENCED VELOCITY FORM (2026-09-01, the jmwbscm2 idiom): the struct term is
+    MEAN-REFERENCED VELOCITY FORM (the jmwbscm2 idiom): the struct term is
     CurlDiv of the VELOCITY error against the velocity that flows to the reference
     endpoint, ``e = v̂ − u_ref`` with ``u_ref = x1_ref − x0``. Under the as-mean target
     the mean IS the zero endpoint, so at the default gain ``e = v̂ + x0`` — the same

@@ -304,7 +304,7 @@ def test_wandb_mean_first_captions_survive_grouping(monkeypatch):
 
     monkeypatch.setattr(validate, "_wandb_media", lambda fig, *, caption=None: caption)
     labels = [_ensemble_viz_label(i, 4) for i in range(5)]
-    figures = [("val/samples/0_t00", SimpleNamespace(_wwm_ensemble_caption=label)) for label in labels]
+    figures = [("val/samples/0_t00", SimpleNamespace(_ensemble_caption=label)) for label in labels]
     assert validate._wandb_media_payload(figures)["val/samples/0_t00"] == labels
 
 

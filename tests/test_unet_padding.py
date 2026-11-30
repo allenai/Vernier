@@ -1,7 +1,7 @@
 """SongUNet border padding (unet.padding_mode, configs/unet_fc_4vars_d_reflect.yaml).
 
 With zero padding every 3x3 conv sees zeros at the tile border, at all four resolution levels, so a flat input
-(open water) comes out with square rings near the edge (2026-11-04, CONUS temporal val case 16). Reflect padding
+(open water) comes out with square rings near the edge (CONUS temporal val case 16). Reflect padding
 pads with the field itself: a flat input stays flat up to the border. The mode changes no parameter.
 CPU only, tiny synthetic tensors.
 """

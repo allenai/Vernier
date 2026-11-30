@@ -1,4 +1,4 @@
-"""val/<var>/bullseye_ratio scores the model's OWN correction map (2026-10-14).
+"""val/<var>/bullseye_ratio scores the model's OWN correction map.
 
 Phys-head runs deliver final_z = base_z (the physics prior) + delta_z; the burn-in monitor
 must pool delta_z only, so the prior's terrain-locked fine-band energy cannot dilute it.

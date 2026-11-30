@@ -29,10 +29,9 @@ TWCRPS_SIDES = ("ge", "le")  # upper tail: weight 1{z >= t} (clamp_min); lower t
 # bins partition the value axis, so their twCRPS sum to the plain CRPS (a point forecast's twAE to its MAE).
 TWCRPS_KEYS = (*TWCRPS_SIDES, "bins")
 DEFAULT_TWCRPS_THRESHOLDS: dict[str, tuple[float, ...]] = {"wind_speed": (1.6,)}
-# The K = 64 rescores' tail ladder (train_job rescore_overrides; owner 2026-11-13): wind speed at the Beaufort F2..F7
+# The K = 64 rescores' tail ladder (train_job rescore_overrides): wind speed at the Beaufort F2..F7
 # lower edges, F7+ (>= 13.9 m/s) the last (too few stations-hours above); t2m cold / hot tails at the published edges
-# of val.thermo_strat (0 °C Freeze Warning, -10, -20; 25 °C ETCCDI SU, 30, 35 °C TX35, 40). Bins (owner 2026-11-13,
-# "twCRPS for the buckets", then "switch our wind speed buckets to the det buckets"): the det's strata ladders, i.e.
+# of val.thermo_strat (0 °C Freeze Warning, -10, -20; 25 °C ETCCDI SU, 30, 35 °C TX35, 40). Bins: the det's strata ladders, i.e.
 # wind = val_wind's _WS_EDGES (Beaufort to 10.8 m/s, then 13.4 / 17.9 m/s = 30 / 40 mph) and t2m / td = the
 # val_thermo_strat edges (offline stratified eval, PR #51), each with its open-ended extreme bins.
 RESCORE_TWCRPS: dict[str, Any] = {

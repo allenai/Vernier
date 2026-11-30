@@ -6,7 +6,7 @@ physical field on the target grid), ``prior`` (the physics prior, same grid), ``
 conditioner and the analysis reference at their NATIVE 3 km spacing, so those curves stop at the 6 km Nyquist).
 Variables: ``u10 v10 ws t2m td`` (``ws`` = per-pixel ``hypot(u10, v10)`` of each curve's own field), whichever the run
 carries. Different runs of the same split share ``prior`` / ``hrrr_*`` tiles: ``scripts/plot_mean_psd.py`` checks that
-those curves agree before overlaying the ``model`` curves (wiki/mean_psd.md).
+those curves agree before overlaying the ``model`` curves.
 
 The Searchlight eval (``vernier.inference.searchlight_eval``) feeds the same accumulator with windows cut from each dense
 domain (:func:`window_origins`): by default ONE window per domain, the largest square inside the cell mask, so the

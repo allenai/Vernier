@@ -147,7 +147,7 @@ def test_mean_figure_has_stdev_row_and_mean_titles(monkeypatch):
                     assert (lo, hi) == scales.variable_ranges[vn]
                     values = ax.images[0].get_array()
                     assert values.min() >= lo and values.max() <= hi
-        out = os.environ.get("WWM_VIZCAP_DIR")
+        out = os.environ.get("VERNIER_VIZCAP_DIR")
         if out:
             os.makedirs(out, exist_ok=True)
             figs[0].savefig(os.path.join(out, "mean_with_stdev.png"), dpi=60)

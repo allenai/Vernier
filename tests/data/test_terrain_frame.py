@@ -1,4 +1,4 @@
-"""Terrain orientation frame (wiki/data/wind_frame.md): earth-relative aspect, earth-axis surface
+"""Terrain orientation frame: earth-relative aspect, earth-axis surface
 normals, and the loader's terrain_frame check against hrrr_wind_frame."""
 
 from __future__ import annotations

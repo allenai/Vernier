@@ -1,9 +1,7 @@
-"""Terrain (elevation-anomaly) stratified station metrics (val_terrain/dh/*; vernier/train.py,
-2026-09-24) — the "does the physics prior pay off where the terrain is complex?" ladder.
+"""Terrain (elevation-anomaly) stratified station metrics (val_terrain/dh/*; vernier/train.py) — the "does the physics prior pay off where the terrain is complex?" ladder.
 Station cells are bucketed by dh = h_fine − smooth(h_fine) [m] from the static terrain
 field; every predicted variable (+ derived wind speed) is pooled per stratum and, because
-the axis is neither side's error, per-stratum skill_fc is published. See
-wiki/stratification.md."""
+the axis is neither side's error, per-stratum skill_fc is published."""
 
 from __future__ import annotations
 
