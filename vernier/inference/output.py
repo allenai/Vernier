@@ -18,8 +18,10 @@ from vernier.inference.plots import UNITS, member_color, render_fields, render_s
 class Output:
     def __init__(self, path, domain, inits, leads, members, variables, provenance):
         self.path, self.domain = Path(path), domain
-        self.path.mkdir(parents=True, exist_ok=False)
+        self.path.mkdir(parents=True, exist_ok=True)
         self.store = self.path / "fields.zarr"
+        if self.store.exists():
+            raise FileExistsError(f"Output already exists: {self.store}")
         self.root = zarr.open_group(str(self.store), mode="w")
         self.root.attrs.update(provenance, crs_wkt=domain.crs, complete=False, std_ddof=0)
         self.leads, self.variables = leads, variables

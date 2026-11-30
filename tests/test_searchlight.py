@@ -37,6 +37,7 @@ from vernier.inference.searchlight_forecast import (
     allocate_members,
     forecast_products,
     physics_geometry,
+    requested_products,
     run_forecast,
 )
 
@@ -334,14 +335,24 @@ def test_physics_geometry_and_the_product_schedule():
     with pytest.raises(ValueError, match="whole 30 px HRRR cells"):
         physics_geometry(144, 30, 8, stride=100)
     leads = np.arange(8)
-    products = forecast_products(INITS, leads, ["2020-01-01T06:00Z", "2020-01-01T00"], [2, 5], 1, "last")
+    products = requested_products(["2020-01-01T06:00Z", "2020-01-01T00"], leads="2,5")
     assert products == [(INITS[1], 2), (INITS[1], 5), (INITS[0], 2), (INITS[0], 5)]  # initialisation-major
-    with pytest.raises(ValueError, match="no forecast initialised"):
-        forecast_products(INITS, leads, ["2020-01-02"], [2], 1, "last")
-    with pytest.raises(ValueError, match="lacks lead hours"):
-        forecast_products(INITS, leads, [INITS[0]], [9], 1, "last")
+    assert forecast_products(INITS, leads, products, 1, "last") == products
+    # valid times instead of leads: the lead is the valid time minus the initialisation
+    by_valid = requested_products(["2020-01-01T00", "2020-01-01T06"], valid=["2020-01-01T09:00Z", "2020-01-01T07"])
+    assert by_valid == [(INITS[0], 7), (INITS[0], 9), (INITS[1], 1), (INITS[1], 3)]
+    with pytest.raises(ValueError, match="not a whole number of hours after"):
+        requested_products(["2020-01-01T06"], valid=["2020-01-01T03"])
+    with pytest.raises(ValueError, match="either as leads or as valid times"):
+        requested_products(["2020-01-01T06"])
+    with pytest.raises(ValueError, match="either as leads or as valid times"):
+        requested_products(["2020-01-01T06"], leads="1", valid=["2020-01-01T07"])
     with pytest.raises(ValueError, match="each once"):
-        forecast_products(INITS, leads, [INITS[0], INITS[0]], [2], 1, "last")
+        requested_products([INITS[0], INITS[0]], leads="2")
+    with pytest.raises(ValueError, match="no forecast initialised"):
+        forecast_products(INITS, leads, [(pd.Timestamp("2020-01-02"), 2)], 1, "last")
+    with pytest.raises(ValueError, match="lacks lead hours"):
+        forecast_products(INITS, leads, [(INITS[0], 9)], 1, "last")
 
 
 def test_forecast_of_a_region_with_two_checkpoints_as_one_ensemble(tmp_path):
@@ -410,8 +421,9 @@ def test_command_line_runs_a_deterministic_checkpoint_folder(tmp_path, monkeypat
     assert searchlight.parse_checkpoint(str(checkpoint)) == (checkpoint, 1.0)
     with pytest.raises(FileNotFoundError):
         searchlight.parse_checkpoint(str(tmp_path / "missing"))
-    with pytest.raises(SystemExit):  # the stores have no default: every path is an argument
-        searchlight.main([str(run_dir), "--region", str(region), "--init", "2020-01-01", "--out", str(tmp_path / "x")])
+    monkeypatch.delenv("VERNIER_RELEASE", raising=False)
+    with pytest.raises(SystemExit, match="--terrain and --embedding"):  # no internal default for any store
+        searchlight.main([str(run_dir), "--region", str(region), "--init", "2020-01-01", "--leads", "3", "--out", "x"])
     # W&B is off unless asked for; when asked, the run is finished with the outcome.
     from unittest.mock import MagicMock
 

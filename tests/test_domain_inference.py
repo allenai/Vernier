@@ -69,7 +69,7 @@ def tiny_cfg(config="vernier_prob_weather_operational", overrides=()):
     )
 
 
-def write_stores(cfg, folder, *, ramp=False):
+def write_stores(cfg, folder, *, ramp=False, years=(2020,)):
     """Write the HRRR forecast, terrain and embedding stores the config's children read, and point the children at
     them. Fields are constant, or (``ramp``) linear in x and y so that a shifted or mis-registered read shows."""
     from vernier.data.derived import expand_raw
@@ -85,7 +85,7 @@ def write_stores(cfg, folder, *, ramp=False):
         dims = ["y", "x"]
         variables = expand_raw([v for vs in child.data_vars.values() for v in vs])  # normals -> slope and aspect
         if name == "aef":
-            coords.update(year=[2020], band=np.arange(64))
+            coords.update(year=list(years), band=np.arange(64))
             dims = ["year", "band", *dims]
         if coarse:
             child.wind_frame = "earth"  # the synthetic winds carry no GRIB metadata: declare them earth-relative
@@ -103,6 +103,8 @@ def write_stores(cfg, folder, *, ramp=False):
                 field += (-0.0005 * x + 0.001 * y).astype(np.float32)
             if ramp and name == "terrain" and v == "elevation":
                 field += (0.01 * x + 0.02 * y).astype(np.float32)
+            if name == "aef":  # every year has its own value: 0.2, 0.3, ...
+                field += 0.1 * np.arange(len(years), dtype=np.float32).reshape(-1, 1, 1, 1)
             data[v] = (dims, field)
         ds = xr.Dataset(data, coords=coords).rio.write_crs(CRS)
         if "aspect_earth" in ds:
@@ -124,11 +126,13 @@ def randomize_zero_weights(model, seed=0):
                 w.copy_(0.05 * torch.randn(w.shape, generator=gen))
 
 
-def make_checkpoint(tmp_path, config="vernier_prob_weather_operational", overrides=(), *, ramp=False, name="final.pt"):
+def make_checkpoint(
+    tmp_path, config="vernier_prob_weather_operational", overrides=(), *, ramp=False, name="final.pt", years=(2020,)
+):
     """A synthetic checkpoint with its stores. Returns ``(checkpoint path, config)``."""
     cfg = tiny_cfg(config, overrides)
     cfg = OmegaConf.create(OmegaConf.to_container(cfg, resolve=True))
-    write_stores(cfg, tmp_path, ramp=ramp)
+    write_stores(cfg, tmp_path, ramp=ramp, years=years)
     cfg.data.dataset = cfg.dataset
     torch.manual_seed(0)
     model = instantiate(cfg.model).eval()
