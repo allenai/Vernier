@@ -3,6 +3,9 @@
 `vernier-training_v1.zarr` holds every sample Vernier-Det and Vernier-Prob were trained, validated and tested on.
 A model is trained, validated and tested from this one store; nothing else is read.
 
+How the store was made, what was checked, and what release v1.1 removes for licensing reasons is described in
+[vernier/data/release/README.md](../vernier/data/release/README.md).
+
 ## What it holds
 
 One Zarr v2 store of 525 GB (489 GiB) in about 246,000 files, with two datasets:
