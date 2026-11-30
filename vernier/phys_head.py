@@ -179,14 +179,7 @@ def apply_phys_head(cfg: DictConfig, overrides: list[str] | None = None) -> None
         )
     fm = obj == "fm"
     out_vars = list(_sel("dataset.datasets.stations.variables", default=[]) or [])
-    temp_mode = ph.get("temperature_mode")
-    if temp_mode:
-        # phys_head.temperature_mode (vernier/temperature_targets.py): fixed [u10, v10, t2m, td]
-        # layout, any objective; the temperature mean is bicubic HRRR or, under
-        # temperature_mean=prior, the calibrated thermo lapse prior.
-        if out_vars != ["u10", "v10", "t2m", "td"]:
-            raise ValueError(f"phys_head.temperature_mode needs [u10, v10, t2m, td] output variables, got {out_vars}")
-    elif not {"u10", "v10"} <= set(out_vars):
+    if not {"u10", "v10"} <= set(out_vars):
         # NO-WIND layout (the thermo-only ceiling arm, e.g. [t2m, td]): no wind channel at all, so no
         # wind solve; every output's mean is the thermo prior (or the background). Needs the wind prior off and the
         # deterministic path; a lone wind component is still an error.
@@ -206,26 +199,13 @@ def apply_phys_head(cfg: DictConfig, overrides: list[str] | None = None) -> None
     if _qf and out_vars and any(k not in out_vars for k in _qf):
         with open_dict(cfg):
             cfg.dataset.datasets.stations.quality_filters = {k: v for k, v in _qf.items() if k in out_vars}
-    temp_mean = str(ph.get("temperature_mean", "bicubic"))
-    if temp_mean not in ("bicubic", "prior"):
-        raise ValueError(f"phys_head.temperature_mean must be 'bicubic' or 'prior', got {temp_mean!r}")
-    if temp_mean == "prior" and not temp_mode:
-        raise ValueError(
-            "phys_head.temperature_mean=prior needs phys_head.temperature_mode; the extra-vars recipes "
-            "(phys_mean_fc_4vars) switch their thermo prior with the prior.thermo knobs instead"
-        )
-    if temp_mean == "prior" and temp_mode == "multi_xt" and fm:
-        raise ValueError(
-            "phys_head.temperature_mean=prior is not supported for multi_xt under objective=fm: that path "
-            "learns the temperature residual directly, with no temperature mean to shift"
-        )
-    # EXTRA (non-wind) outputs WITHOUT temperature_mode — the 4-var recipe [t2m, td, u10, v10]
+    # EXTRA (non-wind) outputs — the 4-var recipe [t2m, td, u10, v10]
     # (+ skin_t): every other channel's mean is the thermo prior where one acts (t2m/td, the
     # prior.thermo knobs), else the interpolated background (mean_z == 0); the network output
     # is its correction. FM carries the same encoded mean on its `pmean` conditioning
     # stream. The ruler must be zero-mean by construction for those channels too,
     # hence `const:`.
-    extra_vars = [] if temp_mode else [v for v in out_vars if v not in ("u10", "v10")]
+    extra_vars = [v for v in out_vars if v not in ("u10", "v10")]
     if extra_vars and not str(cfg.get("residual_stats_name", "")).startswith("const:"):
         raise ValueError(
             f"phys_head: non-wind output variables {extra_vars} require a zero-mean 'const:' "
@@ -565,13 +545,6 @@ def build_phys_head_spec(cfg: DictConfig, prior_spec: dict | None, raw_model, *,
     n_pred = int(prior_spec["n_pred"])
     if uv_idx is not None and (len(set(uv_idx)) != 2 or not all(0 <= i < n_pred for i in uv_idx)):
         raise ValueError(f"phys_head: invalid wind channel indices uv_idx={uv_idx} for n_pred={n_pred}")
-    if ph.get("temperature_mode"):
-        expected_channels = 4 if ph.get("temperature_mode") == "single_xt" else 2
-        if uv_idx != (0, 1) or n_pred != expected_channels:
-            raise ValueError(
-                f"phys_head.temperature_mode={ph.get('temperature_mode')} expects a primary stream of "
-                f"{expected_channels} channels led by u10, v10, got uv_idx={uv_idx} n_pred={n_pred}"
-            )
     rm, rs = prior_spec["resid_mean"].flatten(), prior_spec["resid_std"].flatten()
     if any(float(m) != 0.0 for m in rm):
         raise ValueError(
@@ -663,9 +636,6 @@ def build_phys_head_spec(cfg: DictConfig, prior_spec: dict | None, raw_model, *,
         spec["spec_warmup"] = (
             spec["fm_warmup"] if _g["spec_warmup_steps"] is None else max(int(_g["spec_warmup_steps"]), 1)
         )
-    from vernier.temperature_targets import temperature_spec
-
-    spec["temperature"] = temperature_spec(cfg)
     # phys_head.spec_vars: the spectral ceiling (wind_spectral_excess) covers the u10/v10 pair only; the t2m / td
     # groups (a thermo spectral ceiling) are not part of this package, so they are refused while on.
     spec_vars = [str(v) for v in (ph.get("spec_vars") or ["wind"])]
@@ -850,7 +820,7 @@ def predict_phys_head(
         _mean = solve_physics_mean(spec, batch, cond_streams)
     pin = _mean.get("inputs")
     if pin is None:  # a stitched Searchlight mean carries no batch inputs; the thermo / temperature paths need them
-        if spec.get("temperature") or int(spec.get("n_pred", 2)) != 2:
+        if int(spec.get("n_pred", 2)) != 2:
             if not batch:
                 raise ValueError("Multi-variable Searchlight needs batch physics inputs")
             _, pin = phys_inputs(ps, batch, cond_streams, head.cfg)
@@ -861,10 +831,8 @@ def predict_phys_head(
     no_wind = spec.get("uv_idx") is None
     if no_wind and is_fgn:
         raise ValueError("the no-wind phys_head layout is deterministic only (no FGN members)")
-    # Wind channels of the primary stream (by name, via the prior spec). Two 4-var layouts:
-    #  * phys_head.temperature_mode (spec["temperature"]): the mean is wind-only here and the
-    #    temperature block below concatenates / routes t2m, td (u10, v10 first, always).
-    #  * EXTRA output variables without it (phys_mean_fc_4vars: [t2m, td, u10, v10] [+ skin_t]):
+    # Wind channels of the primary stream (by name, via the prior spec). The 4-var layout
+    # ([t2m, td, u10, v10]):
     #    t2m/td take the THERMO prior as their mean — the calibrated lapse physics
     #    (vernier.physics.thermo), on the same detached footing as the wind solve. Its neutral
     #    reference is the lifted background bit-exact, so with every thermo knob at 0 (or no
@@ -872,11 +840,10 @@ def predict_phys_head(
     #    background) and the network output is their full correction.
     # The wind-only recipe takes the byte-identical legacy path below. Channel axis =
     # ndim-4 for both (B,C,T,H,W) and FGN (K,B,C,T,H,W).
-    temp = spec.get("temperature")
     uv = (0, 1) if no_wind else tuple(spec["uv_idx"])
     n_pred = int(spec.get("n_pred", 2))
     wind_only = not no_wind and n_pred == 2 and uv == (0, 1)
-    extra = not (temp or wind_only)  # the extra-vars layout: mean_z/final_z carry n_pred channels
+    extra = not wind_only  # the extra-vars layout: mean_z/final_z carry n_pred channels
 
     diag: dict = _mean.get("diag", {})  # mesh/momentum convergence diagnostics (filled by the mean solve)
     u_mean: torch.Tensor | None = None
@@ -902,19 +869,6 @@ def predict_phys_head(
     xts_m = dict(xts)
     mean_in = mean_z.detach()
     xts_m[primary] = mean_in.to(xts[primary].dtype)
-    temp_base = None
-    if temp:
-        from vernier.temperature_targets import temperature_base, temperature_input, temperature_shift
-
-        # temperature_mean=prior: the thermo prior's physical shift, from the SAME physics
-        # inputs as the wind solve (None under the bicubic mean).
-        shift = temperature_shift(spec, batch, cond_streams, pin)
-        temp_x = temperature_input(spec, cond_streams, mean_z.shape[-2:], shift).detach()
-        temp_base = temperature_base(spec, temp_x, shift)
-        if temp["mode"] == "single_xt":
-            xts_m[primary] = torch.cat([mean_in, temp_x], dim=1).to(xts[primary].dtype)
-        else:
-            xts_m["xt_temp"] = temp_x.to(xts["xt_temp"].dtype)
     if spec.get("bg_input"):
         # the exact 100 m HRRR lift (the residual baseline), z-scored like the coarse hrrr stream
         bm, bs = ps["bg_norm"]
@@ -974,19 +928,8 @@ def predict_phys_head(
     finals = {primary: final_z}
     # The network's own correction per supervised stream, channel-aligned with ``finals``
     # (final = mean + correction): delta_z for the primary stream (all channels — the wind
-    # pair, the extra/thermo channels and the single_xt temperature pair), preds[1] for a
-    # separate xt_temp stream. Consumed by the bullseye / fineband station-burn-in metric.
+    # pair and the extra/thermo channels). Consumed by the bullseye / fineband station-burn-in metric.
     corrections = {primary: delta_z}
-    if temp:
-        assert temp_base is not None
-        baseline = temp_base.unsqueeze(0) if is_fgn else temp_base
-        if temp["mode"] == "single_xt":
-            final_z = torch.cat([final_z, baseline + delta_z.narrow(delta_z.ndim - 4, 2, 2)], dim=delta_z.ndim - 4)
-            base_z = torch.cat([base_z, temp_base], dim=1)
-            finals[primary] = final_z
-        else:
-            finals["xt_temp"] = baseline + preds[1].float()
-            corrections["xt_temp"] = preds[1].float()
     # The delivered field — there is nothing downstream of the network.
     return {
         "variant": variant,
@@ -1073,7 +1016,7 @@ def phys_head_sampler(
     ``nfe``/``clean_out`` are inert.
 
     ``corrections_out``: when given, every call fills it with the network's own correction
-    per returned stream (``delta_z`` for the primary, the xt_temp head output otherwise),
+    per returned stream (``delta_z`` for the primary),
     shaped like the returned prediction — the delivered field minus the physics mean. The
     returned predictions themselves are unchanged."""
 
@@ -1534,10 +1477,9 @@ def phys_mean_cond(spec: dict, batch: dict, cond_streams: dict) -> dict:
     with torch.no_grad():
         u_mean, v_mean = _wind_mean(head, ps, uv_lr[:, 0], uv_lr[:, 1], u_bg, v_bg, ctx, diag, wn_uv=pin.get("wn_uv"))
         mean_z = head.encode(u_mean, v_mean, u_bg, v_bg)
-    temp = spec.get("temperature")
     uv = tuple(spec["uv_idx"])
     n_pred = int(spec["n_pred"])
-    if not temp and (n_pred != 2 or uv != (0, 1)):
+    if n_pred != 2 or uv != (0, 1):
         # Preserve the configured variable order, including [t2m, td, u10, v10].
         # These are exactly the prior features used by the deterministic recipe.
         mean_z_uv = mean_z
@@ -1545,16 +1487,9 @@ def phys_mean_cond(spec: dict, batch: dict, cond_streams: dict) -> dict:
         mean_z[:, list(uv)] = mean_z_uv
         _fill_thermo_mean(mean_z, ps, batch, pin)
     mean_input = mean_z
-    if (temp or {}).get("mode") == "single_xt":
-        from vernier.temperature_targets import temperature_base, temperature_input, temperature_shift
-
-        shift = temperature_shift(spec, batch, cond_streams, pin)  # None under the bicubic mean
-        temp_x = temperature_input(spec, cond_streams, mean_z.shape[-2:], shift).detach()
-        mean_input = torch.cat([mean_z, temp_x], dim=1)
-        mean_z = torch.cat([mean_z, temperature_base(spec, temp_x, shift)], dim=1)
     cond_streams["pmean"] = mean_input.to(cond_streams["hrrr"].dtype)
     return {
-        "mean_z": mean_z,  # Encoded output baseline; legacy single_xt thermo features use HRRR z-space.
+        "mean_z": mean_z,  # Encoded output baseline.
         "u_mean": (u_mean, v_mean),  # physical [m/s] — wind_mag telemetry / figures
         "u_bg": (u_bg, v_bg),
         "diag": diag,  # mesh cg_iters/cg_rel_res + mom_rounds/mom_rel_change
@@ -1691,3 +1626,18 @@ def phys_head_log(out: dict, parts: dict, spec: dict | None = None) -> dict:
         if v is not None:
             log[f"phys_head/{k}"] = float(v)
     return log
+
+
+def primary_scales(spec, cfg):
+    """Physical scales in primary output order, including the extra (non-wind) output variables."""
+    from vernier.data.transforms import _mean_std
+
+    variables = list(spec["pred_vars"])
+    # The wind codec is authoritative; the stats file fills the rest. The 4-var layout is
+    # [t2m, td, u10, v10], not wind-first; generic channel names keep wind first.
+    wind = ("u10", "v10") if {"u10", "v10"} <= set(variables) else tuple(variables[:2])
+    scales = dict(zip(wind, spec["head"].resid_std))
+    rest = [v for v in variables if v not in scales]
+    if rest:
+        scales.update(zip(rest, _mean_std(str(cfg.residual_stats_name), rest)[1]))
+    return tuple(float(scales[v]) for v in variables)

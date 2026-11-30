@@ -611,8 +611,6 @@ hrrr_cond_vars:
 - sp
 - soil_moisture
 phys_head:
-  temperature_mode: null
-  temperature_mean: bicubic
   variant: physics_mean
   compile_solver: true
   solver: mass

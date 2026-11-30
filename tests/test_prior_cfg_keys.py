@@ -72,7 +72,7 @@ def test_allowed_sets_are_the_dataclass_fields_plus_glue():
     for k in ("gain", "halo_inputs", "terrain_halo", "hybrid_fine", "momentum_iters", "momentum_drag"):
         assert k in allowed["prior"], k
     assert "gain" in allowed["prior.thermo"]
-    assert {"solver", "pins_solver", "variant", "temperature_mode"} <= allowed["phys_head"]
+    assert {"solver", "pins_solver", "variant"} <= allowed["phys_head"]
 
 
 def test_unknown_top_level_fgn_keys_are_refused():
