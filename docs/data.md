@@ -56,6 +56,8 @@ the static rasters and the metadata it needs (so no download is smaller than 394
 checked against the manifest as it arrives. An interrupted download resumes: files already present with the right size
 are kept. At the end the command reads 64 samples back through the loader.
 
+For a store on Hugging Face the address is `https://huggingface.co/datasets/<organisation>/<name>/resolve/main`.
+
 Then point the code at the store:
 
 ```bash
@@ -96,3 +98,18 @@ python -m vernier.data.release.manifest build /path/to/vernier-training_v1.1.zar
 
 Publish the result as `MANIFEST.tsv` at the root of the hosted store. Any server that serves the files over HTTPS
 under one address works.
+
+Most of the store's 246,000 files are in ten folders of `static/`. For a host that limits the number of files per
+repository or per folder, such as Hugging Face, pack those folders first and upload the packed folder instead:
+
+```bash
+python -m vernier.data.release.pack build /path/to/vernier-training_v1.1.zarr /staging/vernier-training_v1.1.zarr --workers 32
+python -m vernier.data.release.pack check /staging/vernier-training_v1.1.zarr
+```
+
+- **What it writes.** Every folder with 5,000 files or more becomes a few tar files of at most 8 GB
+  (`<folder>.pack/00000.tar`, ...). The other files are copied. `MANIFEST.tsv` is unchanged and `PACKS.tsv` lists the
+  tar files. The packed folder has about 21,000 files.
+- **What a user sees.** Nothing changes: the download command reads `PACKS.tsv`, unpacks each tar file as it arrives
+  and checks every file against the manifest, so the downloaded store is file for file the original one.
+- **Space.** The packed folder needs as much free space as the store.
