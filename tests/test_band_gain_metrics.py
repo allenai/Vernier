@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from vernier.derived_metrics import derived_metric_sums
-from vernier.metrics import CurlDivLoss, atrous_band_gain_sums, atrous_bands
+from vernier.metrics import atrous_band_gain_sums, atrous_bands
 from vernier.train import _combine_val_metrics
 
 
@@ -16,34 +16,6 @@ def finalize(*shards):
             sums[key] = sums.get(key, 0.0) + num
             counts[key] = counts.get(key, 0.0) + count
     return _combine_val_metrics({}, 0, {"sums": sums, "counts": counts, "img": {}}, 1, False)
-
-
-@pytest.mark.parametrize("octaves", [4, 5])
-def test_band_gain_filter_ladder_matches_curldiv(octaves):
-    field = torch.randn(2, 1, 72, 72, generator=torch.Generator().manual_seed(4))
-    cd = CurlDivLoss(band_weights=[1] * (octaves + 1))
-    metric_bands = atrous_bands(field, octaves)[::-1]
-    cd_bands = cd._swt(field)[::-1]
-    for metric_band, cd_band in zip(metric_bands, cd_bands, strict=True):
-        torch.testing.assert_close(metric_band, cd_band, rtol=0, atol=0)
-
-
-def test_b0_only_curldiv_and_legacy_band_preservation():
-    wind = torch.randn(2, 2, 1, 144, 144, generator=torch.Generator().manual_seed(7), requires_grad=True)
-    op = CurlDivLoss(band_weights=[1, 0, 0, 0, 0, 0])
-    div, curl = op._grad_ops(wind)
-    old, new = atrous_bands(div, 4)[::-1], atrous_bands(div, 5)[::-1]
-    torch.testing.assert_close(new[0] + new[1], old[0])
-    for a, b in zip(old[1:], new[2:], strict=True):
-        torch.testing.assert_close(a, b, rtol=0, atol=0)
-    bands: dict[str, torch.Tensor] = {}
-    loss = op(wind, bands_out=bands)
-    expected = (new[0].square() + atrous_bands(curl, 5)[-1].square()).flatten(1).mean(1)
-    torch.testing.assert_close(loss, expected)
-    assert list(bands) == [f"band{j}" for j in range(6)]
-    torch.testing.assert_close(loss, bands["band0"])
-    loss.sum().backward()
-    assert wind.grad is not None and torch.isfinite(wind.grad).all() and wind.grad.abs().sum() > 0
 
 
 @pytest.mark.parametrize("truth,background,expected", [(5.0, 6.0, 21.0), (0.0, 1.0, -9.0)])

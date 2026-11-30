@@ -218,8 +218,8 @@ def apply_phys_head(cfg: DictConfig, overrides: list[str] | None = None) -> None
     if cfg.get("sims"):
         raise ValueError(
             "phys_head is exclusive with cfg.sims — physics_mean has no dense-sims path: the delivered "
-            "field is supervised at stations only, and the sims branch of the train step would score "
-            "it with station_fm_loss and drop the recipe's own loss terms"
+            "field is supervised at stations only, and the sims branch of the train step would "
+            "drop the recipe's own loss terms"
         )
 
     # -- conditioner / geometry: the mean is the SOLVED background physics --
@@ -388,9 +388,8 @@ def _dedup_an_store_children(cfg: DictConfig) -> None:
 def _drop_model_stream(cfg: DictConfig, name: str, size_key: str, *, keep_child: bool = False) -> None:
     """Remove one model-visible conditioning stream (input + patchify node + stream entry
     + dataset child + size/dim). Idempotent — the validator reloads an already-surgered
-    cfg. Removing a stream RENUMBERS the remaining ones, which is safe because the only
-    index-sensitive consumer (``ensure_clean_hrrr_output``, for joint_mean) looks the
-    hrrr stream up by node inputs rather than by position. Handles the SongUNetFM shape
+    cfg. Removing a stream RENUMBERS the remaining ones, which is safe because nothing
+    reads a stream by position. Handles the SongUNetFM shape
     too, where the adapter has already dropped ``nodes``/``streams`` and only ``inputs``
     remains. ``keep_child=True`` drops the MODEL stream only and leaves the dataset child
     (and its size entry) in place — the loader keeps shipping it in the batch for
@@ -496,22 +495,6 @@ def _inject_pmean_stream(cfg: DictConfig) -> None:
                 "conv_type": "3d",
             }
             cfg.model.streams = list(cfg.model.streams) + ["patchify_pmean"]
-
-
-def ensure_clean_hrrr_output(cfg: DictConfig, *, requested_by: str) -> None:
-    """Append the ``clean: true`` output head on the hrrr stream and turn on the directed
-    noise-isolation mask, unless already present. Used by ``joint_mean`` (there is ONE
-    two-pass attention mechanism, not two)."""
-    if not str(OmegaConf.select(cfg, "model._target_", default="")).endswith("MSEncoder"):
-        raise ValueError(f"{requested_by} requires an MSEncoder body")
-    with open_dict(cfg):
-        outputs = list(OmegaConf.to_container(cfg.model.outputs, resolve=False))  # type: ignore[arg-type]
-        if not any(o.get("clean") for o in outputs):
-            nodes = cfg.model.nodes
-            sidx = next(i for i, s in enumerate(cfg.model.streams) if "hrrr" in list(nodes[s].get("inputs", [])))
-            outputs.append({"stream_idx": sidx, "out_channels": "${output_channels}", "clean": True})
-            cfg.model.outputs = outputs
-        cfg.model.noise_isolation = True
 
 
 # ---------------------------------------------------------------------------
