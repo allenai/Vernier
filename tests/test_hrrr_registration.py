@@ -181,7 +181,7 @@ def test_legacy_bg_lift_round_trip_is_exact():
 
 
 def test_exact_bg_field_guards():
-    from vernier.train import _exact_bg_field
+    from vernier.prior_spec import _exact_bg_field
 
     with pytest.raises(KeyError):
         _exact_bg_field({}, (4, 4))
@@ -281,9 +281,9 @@ def test_missing_coarse_cell_never_leaks_into_a_kept_station_baseline(halo):
 
 def test_eval_sample_metrics_runs_without_grad():
     """Regression: a helper inserted above it once stole its @torch.no_grad()."""
-    import vernier.train as tr
+    import vernier.eval_metrics as eval_metrics
 
-    assert hasattr(tr.eval_sample_metrics, "__wrapped__")
+    assert hasattr(eval_metrics.eval_sample_metrics, "__wrapped__")
 
 
 def test_prior_halo_inputs_start_wind_and_dtemp_from_halo_lifts():
@@ -292,7 +292,7 @@ def test_prior_halo_inputs_start_wind_and_dtemp_from_halo_lifts():
     bare-core lift in the interior, reading the real halo cells at the edges."""
     from vernier.data.transforms import _upsample_hw, lift_halo
     from vernier.physics import WindPriorConfig
-    from vernier.train import prior_physics_inputs
+    from vernier.prior_spec import prior_physics_inputs
 
     g = torch.Generator().manual_seed(0)
     b, px, core, halo = 2, 32, 4, 2

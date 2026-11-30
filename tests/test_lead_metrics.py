@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import torch
 
-from vernier.train import (
+from vernier.eval_metrics import (
     _LEAD_LABELS,
     _LEAD_MIDS,
     _combine_val_metrics,

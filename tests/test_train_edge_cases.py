@@ -14,6 +14,8 @@ pytest.importorskip("omegaconf")
 pytest.importorskip("hydra")
 
 import vernier.train as train  # noqa: E402
+import vernier.eval_metrics as eval_metrics
+import vernier.prior_spec as prior_spec
 
 
 def _stub_eval(monkeypatch, n_bg_channels: int, n_batches: int = 2):
@@ -39,8 +41,8 @@ def _stub_eval(monkeypatch, n_bg_channels: int, n_batches: int = 2):
     def predict(_model, _inputs, **_kw):
         return {"xt": supplied[-1]}
 
-    monkeypatch.setattr(train, "split_batch", split)
-    monkeypatch.setattr(train, "regress_predict", predict)
+    monkeypatch.setattr(eval_metrics, "split_batch", split)
+    monkeypatch.setattr(eval_metrics, "regress_predict", predict)
     kwargs = dict(nfe=1, var_names=["u10"], regression=True)
     return torch.nn.Identity(), batches, kwargs
 
@@ -49,7 +51,7 @@ def test_val_hrrr_warns_once_on_background_channel_mismatch(monkeypatch):
     model, batches, kwargs = _stub_eval(monkeypatch, n_bg_channels=2)
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always")
-        out = train.eval_sample_metrics(model, batches, "cpu", **kwargs)
+        out = eval_metrics.eval_sample_metrics(model, batches, "cpu", **kwargs)
     hits = [w for w in rec if "val_hrrr/* skipped" in str(w.message)]
     assert len(hits) == 1  # once per pass, not once per batch
     assert not any(k.startswith("val_hrrr/") for k in out["sums"])
@@ -59,7 +61,7 @@ def test_val_hrrr_scored_without_warning_when_channels_match(monkeypatch):
     model, batches, kwargs = _stub_eval(monkeypatch, n_bg_channels=1)
     with warnings.catch_warnings(record=True) as rec:
         warnings.simplefilter("always")
-        out = train.eval_sample_metrics(model, batches, "cpu", **kwargs)
+        out = eval_metrics.eval_sample_metrics(model, batches, "cpu", **kwargs)
     assert not [w for w in rec if "val_hrrr/* skipped" in str(w.message)]
     assert out["counts"]["val_hrrr/u10/phys/mse"] > 0
 
@@ -84,7 +86,7 @@ def test_conditioner_dtemp_pins_zero_filled_cells():
         "hrrr_cond": hrrr_cond,
     }
     batch = {"roughness": torch.rand(b, 3, 1, hw, hw) * 0.5 + 0.01}
-    pin = train.prior_physics_inputs(spec, batch, cond, spec["cfg"])
+    pin = prior_spec.prior_physics_inputs(spec, batch, cond, spec["cfg"])
     t2m, skin_t = pin["t2m"], pin["skin_t"]
     assert torch.equal(skin_t[0, :, 2, 3], t2m[0, :, 2, 3])
     assert torch.equal(skin_t[1, :, 4, 5], t2m[1, :, 4, 5])

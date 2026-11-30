@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import torch
 
-import vernier.train as train
+import vernier.eval_metrics as eval_metrics
 from tests.test_sample_metrics import _tiny_model
 from vernier.data.dummy import make_dummy_station_dataset, split_batch
 from vernier.phys_head import phys_head_sampler
@@ -44,9 +44,9 @@ def _run_phys_head(monkeypatch, prior: torch.Tensor, corr: torch.Tensor):
 
         return _sample
 
-    monkeypatch.setattr(train, "phys_head_sampler", fake_sampler)
+    monkeypatch.setattr(eval_metrics, "phys_head_sampler", fake_sampler)
     ph_spec = {"objective": "regression", "head": SimpleNamespace(resid_std=(1.0, 1.0), solver_mode=None)}
-    acc = train.eval_sample_metrics(
+    acc = eval_metrics.eval_sample_metrics(
         model,
         iter([batch]),
         torch.device("cpu"),
@@ -58,7 +58,7 @@ def _run_phys_head(monkeypatch, prior: torch.Tensor, corr: torch.Tensor):
     )
     _, masks, _, _ = split_batch(batch, model)
     mask = next(iter(masks.values()))
-    out = train._combine_val_metrics({}, 0.0, acc, 1, False)
+    out = eval_metrics._combine_val_metrics({}, 0.0, acc, 1, False)
     return acc, out, mask
 
 

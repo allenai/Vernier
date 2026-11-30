@@ -7,7 +7,7 @@ import pytest
 import torch
 
 from vernier.phys_viz import derived_sample_fields
-from vernier.train import VIZ_MAX_MEMBERS, _viz_color_scales, _viz_draw_count, _viz_member_stdev
+from vernier.val_viz import VIZ_MAX_MEMBERS, _viz_color_scales, _viz_draw_count, _viz_member_stdev
 
 VARS = ["u10", "v10", "t2m", "td"]
 K = 16
@@ -29,7 +29,7 @@ def test_member_stdev_spans_all_members():
 
 @pytest.mark.parametrize("cap", [1, 8])
 def test_shared_ranges_include_last_displayed_member_but_not_hidden_members(monkeypatch, cap):
-    monkeypatch.setattr("vernier.train.VIZ_MAX_MEMBERS", cap)
+    monkeypatch.setattr("vernier.val_viz.VIZ_MAX_MEMBERS", cap)
     base = torch.tensor([0.0, 0.0, 285.0, 280.0])[:, None, None].expand(4, 2, 2).clone()
     shown = base.clone()
     shown[0], shown[1], shown[2] = 30.0, -40.0, 310.0

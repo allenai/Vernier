@@ -7,7 +7,7 @@ import torch
 
 from vernier.derived_metrics import non_calm_metric_key
 from vernier.metrics import crps_fair_map, wind_speed_crps_sums
-from vernier.train import _combine_val_metrics
+from vernier.eval_metrics import _combine_val_metrics
 
 
 def test_speed_matches_fair_crps_of_member_norms():

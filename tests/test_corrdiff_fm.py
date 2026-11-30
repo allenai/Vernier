@@ -16,13 +16,8 @@ from omegaconf import OmegaConf
 from vernier.data.dummy import noise_stream_names
 from vernier.data.transforms import normalize_like
 from vernier.phys_head import build_phys_head_spec, phys_mean_cond
-from vernier.train import (
-    _derived_background,
-    _global_loss_value,
-    _stream_variables,
-    build_prior_spec,
-    load_cfg,
-)
+from vernier.train import _global_loss_value, _stream_variables, load_cfg
+from vernier.prior_spec import _derived_background, build_prior_spec
 
 VARIABLES = ["t2m", "td", "u10", "v10"]
 PX, B = 32, 2

@@ -118,7 +118,7 @@ def forward_noised(model, xts: dict, t, metadata, cond_streams: dict, **model_kw
 
     Lives here rather than in ``train.py`` so grad-carrying forward helpers
     (``vernier/phys_head.py``) can import it without a cycle — ``train.py`` imports
-    from ``vernier.sample``, never the reverse. ``train.py`` re-exports it."""
+    from ``vernier.sample``, never the reverse."""
     keys = list(xts)
     pred = model(
         xts[keys[0]],

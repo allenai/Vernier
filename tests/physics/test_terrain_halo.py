@@ -15,14 +15,8 @@ import torch
 
 from vernier.data.transforms import MetaNormalize, StreamRandomCrop, slice_with_margin
 from vernier.physics.thermo import box_halo_px, elevation_anomaly
-from vernier.train import (
-    _DH_EDGES_M,
-    _scalar_bucket_ids,
-    prior_physics_inputs,
-    terrain_elevation_anomaly,
-    terrain_strat_ids,
-    thermo_prior_fields,
-)
+from vernier.eval_metrics import _DH_EDGES_M, _scalar_bucket_ids, terrain_strat_ids
+from vernier.prior_spec import prior_physics_inputs, terrain_elevation_anomaly, thermo_prior_fields
 
 DX, L = 100.0, 3000.0
 P = box_halo_px(DX, L)  # 15

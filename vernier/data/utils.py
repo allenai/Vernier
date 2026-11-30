@@ -509,7 +509,7 @@ def _render_sample(
     * ``view_extent`` — a single ``(xmin, xmax, ymin, ymax)`` box used IDENTICALLY
       for the cartopy view (coastline) and every stream's ``imshow``. Pass this
       when the streams have already been cropped to one shared footprint (e.g.
-      after ``StreamRandomCrop`` in :func:`vernier.train.render_val_samples`): the raw
+      after ``StreamRandomCrop`` in :func:`vernier.val_viz.render_val_samples`): the raw
       query window then over-states the rendered area and misregisters the
       overlays (most visibly on high-res AEF). Takes precedence over
       ``key_extents``.

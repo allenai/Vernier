@@ -5,7 +5,7 @@ import pytest
 import torch
 
 from vernier.phys_viz import derived_sample_fields, phys_sample_color_scales
-from vernier.train import VIZ_MAX_MEMBERS, _prepend_viz_mean, _viz_draw_count, _viz_member_stdev
+from vernier.val_viz import VIZ_MAX_MEMBERS, _prepend_viz_mean, _viz_draw_count, _viz_member_stdev
 
 
 @pytest.mark.parametrize(("total", "drawn"), [(1, 1), (2, 2), (5, 5), (9, 9), (17, 9), (65, 9)])

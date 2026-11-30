@@ -1,5 +1,5 @@
 """The dropped-field regression guard: every WindPriorConfig field must be
-forwarded by vernier.train.build_prior_spec's constructor call (the yaml -> config
+forwarded by vernier.prior_spec.build_prior_spec's constructor call (the yaml -> config
 bridge). Five silent-no-op bugs came from missing forwards (momentum_iters,
 holdout variants, and proj3d_iters — which silently ran every solve at the
 dataclass default 200 for the whole campaign). This test makes the sixth
@@ -16,7 +16,7 @@ _EXEMPT = {"alpha_net"}  # nn.Module injected by calibrate_prior, not a scalar
 
 
 def test_build_prior_spec_forwards_every_field():
-    src = pathlib.Path(__file__).resolve().parents[1].joinpath("vernier/train.py").read_text()
+    src = pathlib.Path(__file__).resolve().parents[1].joinpath("vernier/prior_spec.py").read_text()
     m = re.search(r"pcfg = WindPriorConfig\((.*?)\n    \)", src, re.S)
     assert m, "could not locate the WindPriorConfig ctor in build_prior_spec"
     forwarded = set(re.findall(r"(\w+)=", m.group(1)))

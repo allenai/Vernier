@@ -119,7 +119,7 @@ def test_ensemble_imprint_scores_mean_field_preserves_member_diagnostics():
 @pytest.mark.parametrize("kind,k", [("fgn", 4), ("fm", 4), ("deterministic", 4), ("fgn", 1)])
 def test_eval_routes_only_probabilistic_mean_to_imprint(monkeypatch, kind, k):
     import vernier.spec_diag as sd
-    import vernier.train as train
+    import vernier.eval_metrics as eval_metrics
     from tests.test_ensemble_score_metrics import _forecast_fixture
     from vernier.data.transforms import denormalize
     from vernier.validate import _as_test_key
@@ -132,10 +132,10 @@ def test_eval_routes_only_probabilistic_mean_to_imprint(monkeypatch, kind, k):
             calls.append(1)
             return {"xt": batch["members"][0]}
 
-        monkeypatch.setattr(train, "regress_predict", single_member)
+        monkeypatch.setattr(eval_metrics, "regress_predict", single_member)
     batch["terrain"] = torch.randn(3, 1, 1, 8, 8, generator=torch.Generator().manual_seed(5))
     batch["aef"] = batch["terrain"].clone()
-    monkeypatch.setattr(train, "_elev_m", lambda t, spec: t[:, 0])
+    monkeypatch.setattr(eval_metrics, "_elev_m", lambda t, spec: t[:, 0])
     seen = []
     original = sd.spectral_sums
 
@@ -144,7 +144,7 @@ def test_eval_routes_only_probabilistic_mean_to_imprint(monkeypatch, kind, k):
         return original(*args, **kwargs)
 
     monkeypatch.setattr(sd, "spectral_sums", capture)
-    raw = train.eval_sample_metrics(
+    raw = eval_metrics.eval_sample_metrics(
         model,
         [batch],
         "cpu",
@@ -164,7 +164,7 @@ def test_eval_routes_only_probabilistic_mean_to_imprint(monkeypatch, kind, k):
         expected = denormalize(batch["members"].mean(0), variables=["u10", "v10"], name="hrrr_an", dim=1)
         torch.testing.assert_close(seen[0], expected[:, :, -1])
         assert added and all("/r2eo_gen@" in key for key in added)
-        final = train._combine_val_metrics({}, 0, raw, 0, False)
+        final = eval_metrics._combine_val_metrics({}, 0, raw, 0, False)
         assert added.issubset(final)
         assert all(_as_test_key(key).startswith("test_ens_mean/specdiag/") for key in added)
 

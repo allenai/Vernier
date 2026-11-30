@@ -5,7 +5,7 @@ import torch
 
 from vernier.derived_metrics import derived_metric_sums
 from vernier.metrics import atrous_band_gain_sums, atrous_bands
-from vernier.train import _combine_val_metrics
+from vernier.eval_metrics import _combine_val_metrics
 
 
 def finalize(*shards):

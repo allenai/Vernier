@@ -1,4 +1,4 @@
-"""Terrain (elevation-anomaly) stratified station metrics (val_terrain/dh/*; vernier/train.py) — the "does the physics prior pay off where the terrain is complex?" ladder.
+"""Terrain (elevation-anomaly) stratified station metrics (val_terrain/dh/*; vernier/eval_metrics.py) — the "does the physics prior pay off where the terrain is complex?" ladder.
 Station cells are bucketed by dh = h_fine − smooth(h_fine) [m] from the static terrain
 field; every predicted variable (+ derived wind speed) is pooled per stratum and, because
 the axis is neither side's error, per-stratum skill_fc is published."""
@@ -10,7 +10,7 @@ import math
 import torch
 from omegaconf import OmegaConf
 
-from vernier.train import (
+from vernier.eval_metrics import (
     _DH_EDGES_M,
     _DH_LABELS,
     _DH_TICKS,

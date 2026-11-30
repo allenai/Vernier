@@ -167,7 +167,7 @@ def fineband_energy(x: torch.Tensor, n_oct: int = 2) -> torch.Tensor:
     where per-pixel speckle and station bullseyes live). Input ``(B, C, T, H, W)``;
     output the same shape (each channel/frame independently). Constant and
     smooth-ramp fields score ~0; pixel noise scores high. Used by the
-    ``val/<var>/bullseye_ratio`` station-burn-in monitor (vernier/train.py)."""
+    ``val/<var>/bullseye_ratio`` station-burn-in monitor (vernier/eval_metrics.py)."""
     b, c, t, h, w = x.shape
     f = x.float().reshape(b * c * t, 1, h, w)
     bands = atrous_bands(f, n_oct)  # fine -> coarse, n_oct details + coarse residual

@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from vernier.phys_head import _wind_mean
-from vernier.train import windninja_wind
+from vernier.prior_spec import windninja_wind
 
 REG = "region={train:checkerboard_ca_or_train,val:checkerboard_ca_or_val,test:checkerboard_ca_or_test}"
 
@@ -43,7 +43,7 @@ def test_hybrid_wind_keeps_the_main_coarse_and_the_fine_structure():
     structure)."""
     import math
 
-    from vernier.train import hybrid_wind
+    from vernier.prior_spec import hybrid_wind
 
     g = torch.Generator().manual_seed(0)
     u_c = torch.randn(2, 1, 128, 128, generator=g)

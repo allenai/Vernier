@@ -2,7 +2,7 @@
 
 The scalar-field sibling of ``compute_wind_prior`` — PHYSICAL Kelvin in, PHYSICAL
 Kelvin out; residualization and z-scoring stay the CALLER's job
-(``vernier.train.build_prior_spec``), so this module never touches a stats table.
+(``vernier.prior_spec.build_prior_spec``), so this module never touches a stats table.
 
 Physics (each term calibratable, each inert at 0 with a bit-exact interp reference):
 
@@ -39,7 +39,7 @@ spatial flips exactly (tests/physics/test_thermo.py).
 TILE EDGES: the replicate padding is not terrain, so a bare tile's dh is biased within
 ``box_halo_px`` (15 px at 3 km / 100 m) of its edge. Under ``prior.terrain_halo`` the loader ships
 the terrain with that margin (``terrain_halo``) and dh is computed on it and cropped back
-(``elevation_anomaly(..., halo=)``; ``vernier.train.terrain_elevation_anomaly``).
+(``elevation_anomaly(..., halo=)``; ``vernier.prior_spec.terrain_elevation_anomaly``).
 """
 
 from __future__ import annotations
@@ -183,7 +183,7 @@ def compute_thermo_prior(
       dh             (..., H, W)   precomputed elevation anomaly [m] (broadcastable to
                                    the fine field shape), e.g. ``elevation_anomaly`` of a
                                    terrain field WITH a halo, cropped to the tile
-                                   (``vernier.train.terrain_elevation_anomaly``). None =
+                                   (``vernier.prior_spec.terrain_elevation_anomaly``). None =
                                    computed here from ``elevation_m`` (replicate-padded at
                                    the edge).
 

@@ -16,7 +16,7 @@ pytest.importorskip("hydra")
 
 from omegaconf import OmegaConf  # noqa: E402
 
-from vernier.train import build_prior_spec, compute_prior_residual, prior_extra_dataset_keys  # noqa: E402
+from vernier.prior_spec import build_prior_spec, compute_prior_residual, prior_extra_dataset_keys  # noqa: E402
 
 
 class _StubInput:
@@ -195,7 +195,7 @@ class TestHipassBands:
         # A constant field is entirely coarse -> subtracted to ~0; a Nyquist checkerboard
         # is entirely finest-octave detail -> passes through untouched. The core is
         # patched: this pins the FILTER's semantics independent of the physics.
-        import vernier.train as wt
+        import vernier.prior_spec as wt
 
         cfg = _cfg()
         cfg.prior.hipass_bands = 1
@@ -443,7 +443,7 @@ class TestThermoPriorGlue:
     def test_as_mean_vars_subset_masks_the_shift(self):
         # Hybrid: prior.as_mean_vars=[t2m, td] shifts ONLY the thermo channels — the
         # shift field (compute_prior_shift) must be zero on u10/v10 and gain-free.
-        from vernier.train import compute_prior_shift
+        from vernier.prior_spec import compute_prior_shift
 
         cfg = _cfg4()
         cfg.phys = OmegaConf.create({"weight": 1.5, "target": "prior"})
@@ -576,7 +576,7 @@ class TestConditionerDtemp:
         )
 
     def test_source_is_found_by_name_on_either_stream(self):
-        from vernier.train import conditioner_dtemp_source
+        from vernier.prior_spec import conditioner_dtemp_source
 
         src = conditioner_dtemp_source(self._cfg4())
         assert src == {"t2m": ("hrrr", 0, "hrrr_an"), "skin_t": ("hrrr_cond", 1, "hrrr_an")}
@@ -616,7 +616,7 @@ class TestConditionerDtemp:
 
     def test_prior_physics_inputs_denormalizes_dtemp_from_the_streams(self):
         from vernier.data.transforms import _mean_std
-        from vernier.train import prior_physics_inputs
+        from vernier.prior_spec import prior_physics_inputs
 
         cfg = self._cfg4()
         spec = self._spec4(cfg)

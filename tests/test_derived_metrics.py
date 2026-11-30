@@ -8,7 +8,7 @@ from vernier.data.derived import append_derived_fields, prediction_derived_varia
 from vernier.derived_metrics import derived_metric_sums
 from vernier.metrics import fineband_energy
 from vernier.phys_viz import derived_sample_fields, phys_sample_color_scales
-from vernier.train import _combine_val_metrics
+from vernier.eval_metrics import _combine_val_metrics
 
 VARS = ["u10", "v10"]
 

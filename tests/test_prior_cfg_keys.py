@@ -2,7 +2,7 @@
 
 build_prior_spec reads every constant with ``.get(key, default)``, so a misspelled key in a
 prior_catalog entry used to be ignored and the run trained at the old constant. The allow-list is
-the dataclass fields of WindPriorConfig / ThermoPriorConfig plus the glue keys train.py and
+the dataclass fields of WindPriorConfig / ThermoPriorConfig plus the glue keys prior_spec.py and
 phys_head.py read; these tests pin that every shipped config (the two recipe-D shapes with
 +station_product=v2 and every catalog entry) passes it, and that a typo is named in the error."""
 
@@ -13,7 +13,8 @@ import pathlib
 import pytest
 import yaml
 
-from vernier.train import check_prior_cfg_keys, load_cfg, prior_cfg_allowed_keys
+from vernier.train import load_cfg
+from vernier.prior_spec import check_prior_cfg_keys, prior_cfg_allowed_keys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CAT = ROOT / "configs" / "prior_catalog"

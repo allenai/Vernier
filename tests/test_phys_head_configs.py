@@ -183,7 +183,7 @@ def test_skill_keys_follow_the_conditioner_tag():
     """_combine_val_metrics(cond_tag='an') logs the hrrr-background skill as skill/an
     (and <tag>-physics) so analysis-conditioned runs line up with forecast runs'
     skill/an; the default stays skill/fc."""
-    from vernier.train import _combine_val_metrics
+    from vernier.eval_metrics import _combine_val_metrics
 
     sums = {"val/mse": 1.0, "val/hrrr/mse": 4.0, "val/u10/mse": 1.0, "val/hrrr/u10/mse": 2.0, "val/prior/mse": 2.0}
     sample = {"sums": sums, "counts": {k: 1.0 for k in sums}, "img": {}, "img_n": 0}

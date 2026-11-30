@@ -78,28 +78,27 @@ from vernier.fgn_mode import (
 from vernier.metrics import merge_rank_histogram_counts, rank_histogram_mcb, render_rank_histogram
 from vernier.models.checkpoint_ensemble import CheckpointEnsemble, ensemble_shadow, member_block_size
 from vernier.train import (
+    _wandb_run_name,
+    build_eval_loader,
+    build_loss_weighting,
+    build_phys_head_spec,
+    ema_weights,
+    resolve_regions,
+)
+from vernier.eval_metrics import (
     _PHYS_UNITS,
     _combine_val_metrics,
     _split_batches,
-    _wandb_run_name,
-    build_eval_loader,
     build_landcover_strat,
-    build_loss_weighting,
-    build_phys_head_spec,
-    build_prior_spec,
     build_terrain_strat,
-    ema_weights,
     ensure_landcover_child,
     eval_sample_metrics,
     is_lead_bucket_key,
     lead_profile_lines,
     lead_step_lines,
-    prior_extra_dataset_keys,
-    prior_extra_meta_keys,
-    render_structure_curves,
-    render_val_samples,
-    resolve_regions,
 )
+from vernier.prior_spec import build_prior_spec, prior_extra_dataset_keys, prior_extra_meta_keys
+from vernier.val_viz import render_structure_curves, render_val_samples
 
 try:
     from dotenv import load_dotenv
@@ -973,7 +972,7 @@ def run(run_dir: Path, cfg: DictConfig) -> None:
     # --- fixed, index-addressed eval loader (same as the trainer's) ---
     eval_loader = None
     # Prior-only dataset children (roughness + dtemp/coastal/landcover extras). Derived by
-    # the shared train.py helper so the hrrr_thermo gate can NEVER drift from build_prior_spec's
+    # the shared prior_spec helper so the hrrr_thermo gate can NEVER drift from build_prior_spec's
     # need_dtemp_wind — in particular it now ships hrrr_thermo for a TIER-3a stab_alpha_k-only
     # (projection=layers) config, so the validator scores the CONFIGURED prior, not a dtemp-inert one.
     _prior_extra: tuple[str, ...] = ()

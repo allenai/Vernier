@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import torch
 
-import vernier.train as train
+import vernier.eval_metrics as eval_metrics
 from vernier.metrics import merge_rank_histogram_counts, rank_histogram_counts, rank_histogram_mcb
 
 
@@ -73,8 +73,8 @@ def _forecast_fixture(monkeypatch, k, kind="fgn"):
         members = supplied[-1]
         return {"xt": members if kind == "fgn" else members.flatten(0, 1) if kind == "fm" else members[0]}
 
-    monkeypatch.setattr(train, "split_batch", split)
-    monkeypatch.setattr(train, "regress_predict", predict)
-    monkeypatch.setattr(train, "euler_sample", predict)
+    monkeypatch.setattr(eval_metrics, "split_batch", split)
+    monkeypatch.setattr(eval_metrics, "regress_predict", predict)
+    monkeypatch.setattr(eval_metrics, "euler_sample", predict)
     batch = {"target": y, "mask": mask, "bg": bg, "members": x}
     return model, batch, calls

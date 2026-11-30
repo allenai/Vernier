@@ -65,7 +65,7 @@ def test_r_all_needs_every_bucket():
 
 def test_r_all_survives_ensemble_mean_accumulation_and_keeps_references_separate():
     """Exercise the station-pair accumulator through the validation reducer, including the branch's ensemble namespace."""
-    from vernier.train import _combine_val_metrics
+    from vernier.eval_metrics import _combine_val_metrics
 
     g = torch.Generator().manual_seed(17)
     obs = torch.randn(2, 5, 1, 1, 205, generator=g)

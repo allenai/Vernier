@@ -5,7 +5,7 @@ from __future__ import annotations
 import torch
 from omegaconf import OmegaConf
 
-from vernier.train import _elev_m, _elev_nan_spec
+from vernier.prior_spec import _elev_m, _elev_nan_spec
 
 TV = ["elevation", "normal_e_earth", "normal_n_earth", "normal_up"]
 MEAN, STD = 734.7, 693.0

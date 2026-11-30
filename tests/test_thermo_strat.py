@@ -1,4 +1,4 @@
-"""t2m / td stratified station metrics (val_thermo/*; vernier/train.py) — the
+"""t2m / td stratified station metrics (val_thermo/*; vernier/eval_metrics.py) — the
 thermo analogue of tests/test_wind_strat.py. Edges anchor to published operational
 criteria (NWS Freeze Warning / Frost Advisory band, NWS dew-point comfort scale, ETCCDI
 TR / SU / TX35)."""
@@ -9,7 +9,7 @@ import math
 
 import torch
 
-from vernier.train import (
+from vernier.eval_metrics import (
     _T2M_EDGES_C,
     _T2M_LABELS,
     _T2M_TICKS,

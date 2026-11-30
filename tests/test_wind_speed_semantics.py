@@ -173,15 +173,15 @@ def test_evaluator_stamps_config_without_relabeling_old_history():
 @pytest.mark.parametrize("kind", ["fgn", "fm"])
 def test_speed_diagnostics_do_not_change_uv_metrics_or_extra_model_calls(monkeypatch, kind):
     import vernier.derived_metrics as derived
-    import vernier.train as train
+    import vernier.eval_metrics as eval_metrics
     from tests.test_ensemble_score_metrics import _forecast_fixture
 
     model, batch, calls = _forecast_fixture(monkeypatch, 4, kind)
     kwargs = dict(nfe=1, var_names=VARS, regression=kind == "fgn", crps_members=4)
-    actual = train.eval_sample_metrics(model, [batch], "cpu", **kwargs)
+    actual = eval_metrics.eval_sample_metrics(model, [batch], "cpu", **kwargs)
     assert "val_ens_mean/wind_speed_mean_members/mae" in actual["sums"]
     monkeypatch.setattr(derived, "derived_metric_sums", lambda *a, **kw: ({}, {}))
-    baseline = train.eval_sample_metrics(model, [batch], "cpu", **kwargs)
+    baseline = eval_metrics.eval_sample_metrics(model, [batch], "cpu", **kwargs)
     assert len(calls) == 2
     for field in ("sums", "counts"):
         assert {
