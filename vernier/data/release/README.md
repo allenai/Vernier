@@ -85,22 +85,25 @@ the spread–skill ratio (SSR) and member R_pair of the 64-member ensemble. ws i
 |---|---|---:|---:|---:|---:|---|---|
 | **Spatio-temporal holdout (Table 1)** | | | | | | | |
 | Vernier-Det | original pipeline | 0.826 | 33.45 | 1.284 | 1.567 | | 0.496 / 0.530 / 0.428 |
-| | released store | 0.825 | 33.54 | 1.283 | 1.568 | | 0.504 / 0.530 / 0.423 |
+| | released store, v1 | 0.825 | 33.54 | 1.283 | 1.568 | | 0.504 / 0.530 / 0.423 |
+| | released store, v1.1 | 0.824 | 33.56 | 1.281 | 1.564 | | 0.512 / 0.527 / 0.425 |
 | Vernier-Det + spectral loss | original pipeline | 0.846 | 33.32 | 1.277 | 1.562 | | 0.467 / 0.535 / 0.434 |
-| | released store | 0.843 | 33.76 | 1.277 | 1.560 | | 0.480 / 0.545 / 0.432 |
+| | released store, v1 | 0.843 | 33.76 | 1.277 | 1.560 | | 0.480 / 0.545 / 0.432 |
 | Vernier-Prob | original pipeline | 0.562 | 23.97 | 0.906 | 1.116 | 0.894 / 0.945 / 0.920 | 0.408 / 0.454 / 0.355 |
-| | released store | 0.562 | 23.99 | 0.906 | 1.110 | 0.879 / 0.937 / 0.931 | 0.415 / 0.464 / 0.369 |
+| | released store, v1 | 0.562 | 23.99 | 0.906 | 1.110 | 0.879 / 0.937 / 0.931 | 0.415 / 0.464 / 0.369 |
 | **HRRR domain, 2026 (Table 2)** | | | | | | | |
 | Vernier-Det | original pipeline | 0.732 | – | 1.189 | 1.524 | | 0.623 / 0.666 / 0.443 |
-| | released store | 0.732 | – | 1.187 | 1.525 | | 0.623 / 0.665 / 0.443 |
+| | released store, v1 | 0.732 | – | 1.187 | 1.525 | | 0.623 / 0.665 / 0.443 |
+| | released store, v1.1 | 0.734 | – | 1.186 | 1.523 | | 0.622 / 0.666 / 0.445 |
 | Vernier-Prob | original pipeline | 0.465 | 20.23 | 0.832 | 1.076 | 0.986 / 0.976 / 0.933 | 0.605 / 0.626 / 0.411 |
-| | released store | 0.466 | 20.29 | 0.833 | 1.074 | 0.985 / 0.980 / 0.937 | 0.604 / 0.630 / 0.408 |
+| | released store, v1 | 0.466 | 20.29 | 0.833 | 1.074 | 0.985 / 0.980 / 0.937 | 0.604 / 0.630 / 0.408 |
 
 * MAE and fCRPS agree to within 0.6%, except the direction MAE of Vernier-Det with the spectral loss, which is 1.3%
   higher.
 * SSR and R_pair agree to within 0.015.
 * Table 2 reports no direction error for Vernier-Det.
-* Retraining used v1, before the network removal.
+* The v1 rows were trained before the network removal. The v1.1 rows were trained on v1.1 with this repository's
+  code and scored on the v1.1 test splits; so far Vernier-Det of both tables.
 
 ## v1.1: station networks removed for licensing
 
