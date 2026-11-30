@@ -21,7 +21,7 @@ Rows of the main results table that are trained or scored with this code.
 | Physics prior | none | score a `vernier_det` run with `val.score_prior=full` |
 | U-Net | `baselines/unet` | |
 | CorrDiff | `baselines/corrdiff` | flow matching around the physics prior; members are sampled with 50 Euler steps |
-| ConvCNP | not available yet | |
+| ConvCNP | not available yet | its code will be added; the data needed to train it is not part of the data release |
 
 ## Deterministic rows
 
@@ -37,9 +37,9 @@ Reference: `vernier_det`. The ± of the reference row is the spread over `seed=4
 | No spectral loss | `ablations/det_no_spectral` | also the Vernier-Det row of the main results table |
 | No embedding dropout | `ablations/det_no_embedding_dropout` | |
 | Plain L2 | `ablations/det_plain_l2` | |
-| AlphaEarth | not available yet | the AlphaEarth embedding is not in the data release |
+| AlphaEarth | not supported | the AlphaEarth embedding is not in the data release |
 | Separate thermo / wind | `ablations/det_thermo_only` and `ablations/det_wind_only` | two models: the first gives the T and Td columns, the second the wind columns |
-| T = 3 | `ablations/det_t3` | **cannot be trained or scored from the data release**, which stores one HRRR frame per sample; the config builds the model and loads the paper run's checkpoint. Scored, like its reference, with `val.min_scored_lead=3` |
+| T = 3 | `ablations/det_t3` | **not supported for now: it cannot be trained or scored from the data release**, which stores one HRRR frame per sample; the config builds the model and loads the paper run's checkpoint. Scored, like its reference, with `val.min_scored_lead=3` |
 
 ## Probabilistic rows
 
