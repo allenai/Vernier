@@ -1,7 +1,6 @@
 """Physical wind-speed evaluation and whole-field member-pairing control."""
 
 import itertools
-import math
 
 import pytest
 import torch
@@ -105,4 +104,3 @@ def test_scores_scale_with_physical_units():
 def test_invalid_shapes_fail(shape):
     with pytest.raises(ValueError):
         wind_speed_crps_sums(torch.zeros(shape), torch.zeros(3, 2))
-

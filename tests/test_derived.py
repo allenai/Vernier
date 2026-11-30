@@ -61,5 +61,3 @@ def test_zarr_read_var_array_derives_and_matches_shape():
     assert ws.shape == u.shape and np.allclose(ws, np.hypot(u, v))  # derived, shape-preserving
     wd = ZarrDataset._read_var_array(subset, "wind_direction")
     assert wd.shape == u.shape and (wd >= 0).all() and (wd < 360).all()
-
-

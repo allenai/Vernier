@@ -6,7 +6,7 @@ import torch
 
 from vernier.data.derived import append_derived_fields, prediction_derived_variables
 from vernier.derived_metrics import derived_metric_sums
-from vernier.metrics import crps_fair_map, fineband_energy
+from vernier.metrics import fineband_energy
 from vernier.phys_viz import derived_sample_fields, phys_sample_color_scales
 from vernier.train import _combine_val_metrics
 

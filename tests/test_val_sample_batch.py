@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 from omegaconf import OmegaConf
 
-from vernier.train import _val_ensemble_size, _val_sample_batch, load_cfg
+from vernier.train import _val_ensemble_size, _val_sample_batch
 
 
 def _cfg(objective: str, crps: int = 4, batch: int = 160, **extra):
@@ -42,4 +42,3 @@ def test_fm_rejects_a_non_divisible_batch():
         _val_sample_batch(_cfg("fm", batch=150))
     # the same batch is fine for a regressor (ensemble 1)
     assert _val_sample_batch(_cfg("regression", batch=150)) == 150
-

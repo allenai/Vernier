@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import math
 
 import pytest
 import torch
 
-from vernier.phys_head import phys_head_losses, wind_spectral_excess
-from vernier.train import load_cfg
+from vernier.phys_head import wind_spectral_excess
 
 
 def test_fgn_members_score_the_ensemble_mean():

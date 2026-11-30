@@ -19,7 +19,6 @@ from hydra.core.global_hydra import GlobalHydra  # noqa: E402
 from hydra.utils import instantiate  # noqa: E402
 
 from vernier.data.dummy import make_dummy_station_dataset, split_batch  # noqa: E402
-from vernier.sample import euler_sample  # noqa: E402
 
 CONFIGS_DIR = os.path.join(os.path.dirname(__file__), os.pardir, "configs")
 VARS = ["t2m", "td", "u10", "v10"]
@@ -501,7 +500,6 @@ def test_render_sample_dynamic_variable_columns():
 def test_dilate_px_halo_and_nearest_wins():
     """Each valid cell spreads to a k×k halo; overlapping halos resolve to the
     NEAREST station; k=1 is a no-op; invalid cells stay NaN; no wraparound."""
-    import numpy as np
 
     from vernier.data.utils import _dilate_px
 
@@ -533,7 +531,6 @@ def test_render_sample_station_halo_and_extreme_rings():
     """Station panels: cells drawn with the station_px halo, ONLY the two residual
     extremes red-ringed, and the min/max residual printed below each panel."""
     pytest.importorskip("cartopy")
-    import numpy as np
     import pandas as pd
 
     from vernier.data.utils import _render_sample

@@ -14,8 +14,6 @@ from vernier.train import (
     _phys_head_member_views,
     _prepend_viz_mean,
     _structure_member_batch,
-    _wandb_run_name,
-    load_cfg,
 )
 
 NOISE = {

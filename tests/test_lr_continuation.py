@@ -5,7 +5,6 @@ import math
 import pytest
 
 from vernier.ddp import cosine_with_warmup
-from vernier.train import load_cfg
 
 
 def test_half_peak_restart_and_requeue_follow_one_continuous_schedule():
@@ -35,4 +34,3 @@ def test_invalid_phase_origin_is_rejected(origin):
 def test_missing_continuation_checkpoint_is_rejected():
     with pytest.raises(ValueError, match="checkpoint step"):
         cosine_with_warmup(0, 250, 10000, 1e-4, start_step=5000)
-

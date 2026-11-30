@@ -9,13 +9,11 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import pytest
 import torch
 
 import vernier.train as train
 from tests.test_sample_metrics import _tiny_model
 from vernier.data.dummy import make_dummy_station_dataset, split_batch
-from vernier.metrics import fineband_energy
 from vernier.phys_head import phys_head_sampler
 
 

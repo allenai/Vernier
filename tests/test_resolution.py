@@ -38,4 +38,3 @@ def test_resolution_set_is_restricted():
     """Only the defined presets are selectable — an undefined one is rejected."""
     with pytest.raises(Exception):
         _compose("sims", ["region=conus", "resolution=999px"])
-

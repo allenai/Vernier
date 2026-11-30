@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import pytest
 import torch
 
 from vernier.metrics import edge_share_sums, edge_share_sums_by_octave, imprint2_sums, static_edge
-from vernier.train import load_cfg
 
 D, H = 32, 16
 

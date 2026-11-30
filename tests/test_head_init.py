@@ -77,4 +77,3 @@ def _backbone_grad_after_one_step(config: str, extra: list[str]) -> float:
         grad = float(torch.stack(grads).norm()) if grads else 0.0
         opt.step()
     return grad
-

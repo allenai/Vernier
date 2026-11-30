@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from vernier.phys_head import _wind_mean
-from vernier.train import build_prior_spec, load_cfg, prior_extra_dataset_keys, windninja_wind
+from vernier.train import windninja_wind
 
 REG = "region={train:checkerboard_ca_or_train,val:checkerboard_ca_or_val,test:checkerboard_ca_or_test}"
 
@@ -59,4 +59,3 @@ def test_hybrid_wind_keeps_the_main_coarse_and_the_fine_structure():
     assert hybrid_wind(small, small, small * 2, small * 2, 4)[0] is small  # tile below the cutoff -> main solve
     big = small * 2
     assert hybrid_wind(small, small, big, big, 0)[0] is big  # octaves 0 -> the fine solve alone
-

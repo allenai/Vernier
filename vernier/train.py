@@ -2786,9 +2786,7 @@ def eval_sample_metrics(
         _cds_d = getattr(raw_model, "conv_decoders", None)
         # val.diag.internals: capture the decoder inputs on every dumped batch (the last forward
         # wins = the delivered prediction) and dump the covariate decoder's terms (see below).
-        _want_int = (
-            False
-        )
+        _want_int = False
         if prediction_provider is not None:
             # Searchlight / nested prefix scoring: the fields come from outside (already sampled); a
             # provider may also hand back the network's own corrections as a (fields, corrections) pair.
@@ -4539,7 +4537,10 @@ def render_val_samples(
         # re-lift of the cropped stream — the validator's own choice (eval_sample_metrics _exact_cell).
         bg_n_exact = None
         if (
-            target_mode == "residual" and de_residualize and isinstance(s.get("bg_lift"), torch.Tensor) and getattr(stream, "primary_thw", None) is not None
+            target_mode == "residual"
+            and de_residualize
+            and isinstance(s.get("bg_lift"), torch.Tensor)
+            and getattr(stream, "primary_thw", None) is not None
         ):
             bg_n_exact = normalize_like(
                 fit_shape(s["bg_lift"].float(), stream.primary_thw, stream.ref_frame)[: len(var_names)],
@@ -4961,7 +4962,9 @@ def render_val_samples(
                 elif (
                     # wind [+ t2m/td] in either channel order (the figure indexes by name);
                     # the 5-var ECOSTRESS skin recipes keep the generic grammar's panel
-                    {"u10", "v10"} <= set(var_names) <= {"u10", "v10", "t2m", "td"} and gen_phys is not None and gen_phys.shape[1] == 1
+                    {"u10", "v10"} <= set(var_names) <= {"u10", "v10", "t2m", "td"}
+                    and gen_phys is not None
+                    and gen_phys.shape[1] == 1
                 ):
                     # NO-HEAD wind runs (solver-off control, plain wind regressors/FM):
                     # the SAME phys-style figure, built from the fields this run actually
@@ -7301,10 +7304,7 @@ def prior_physics_inputs(spec: dict, batch: dict, cond_streams: dict, pcfg) -> d
     # Type-based gate mirroring compute_wind_prior's zenith_on: a TENSOR diurnal_c
     # (calibration) ships meta even at value 0 so gradient flow survives. The WN
     # cloud-alpha needs the same solar meta (zenith).
-    if (
-        str(getattr(pcfg, "alpha_source", "fixed")) in ("cloud", "learned")
-        or bool(getattr(pcfg, "mo_psi", False))
-    ):
+    if str(getattr(pcfg, "alpha_source", "fixed")) in ("cloud", "learned") or bool(getattr(pcfg, "mo_psi", False)):
         meta = {k: batch[k].float().view(-1, 1, 1, 1) for k in ("lat", "lon", "doy", "hour")}
         # The loader ships hour/doy as LOCAL MEAN SOLAR time (dataset.convert_to_local_solar_time
         # = UTC + lon/15 h), but cos_solar_zenith RE-APPLIES lon/15 to get solar time — so hand it
@@ -7764,7 +7764,9 @@ def run(cfg: DictConfig) -> None:
     # `convcnp_nll` (model/size=convcnp) is validation-only here: the ConvCNP trains in its full-domain
     # episode trainer (vernier.convcnp.train), whose validation drives the ConvCNPPatch interface.
     if str(cfg.get("objective", "fm")) == "convcnp_nll":
-        raise ValueError("objective=convcnp_nll is validation-only in vernier.train; train with `-m vernier.convcnp.train`")
+        raise ValueError(
+            "objective=convcnp_nll is validation-only in vernier.train; train with `-m vernier.convcnp.train`"
+        )
     regression = str(cfg.get("objective", "fm")) == "regression"
     reg_loss_type = resolve_regression_loss(cfg)
     reg_loss_fn = masked_mae if reg_loss_type == "l1" else masked_mse
@@ -8224,9 +8226,7 @@ def run(cfg: DictConfig) -> None:
                         wind_crps_spec=wind_crps_spec,
                         ph_out=ph_out,
                         ph_spec=ph_spec,
-                        background=(
-                            cond_streams.get(cfg.get("residual_bg_stream", "hrrr"))
-                        ),
+                        background=(cond_streams.get(cfg.get("residual_bg_stream", "hrrr"))),
                         background_normalized=True,
                     )
                 }
@@ -8270,9 +8270,7 @@ def run(cfg: DictConfig) -> None:
                 # velocity error beats the endpoint reconstruction), gated by the
                 # legacy phys.{t_max,t_power,warmup_steps} machinery — plus the
                 # always-on corr_mag/wind_mag/solver telemetry.
-                _fm_term, _fm_log = phys_head_fm_losses(
-                    ph_spec, pm_fm, preds[0], x0s[primary], xts[primary], t, step
-                )
+                _fm_term, _fm_log = phys_head_fm_losses(ph_spec, pm_fm, preds[0], x0s[primary], xts[primary], t, step)
                 if _fm_term is not None:
                     loss = loss + _fm_term
                 extra_log.update(_fm_log)
@@ -8299,9 +8297,7 @@ def run(cfg: DictConfig) -> None:
                         ph_out=ph_out,
                     )
                 else:  # every other recipe: the historical baseline, unchanged
-                    derived_bg = (
-                        cond_streams.get(cfg.get("residual_bg_stream", "hrrr"))
-                    )
+                    derived_bg = cond_streams.get(cfg.get("residual_bg_stream", "hrrr"))
                     derived_bg_normalized = True
                 derived = derived_prediction_loss(
                     cfg,

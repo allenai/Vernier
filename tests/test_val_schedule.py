@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from omegaconf import OmegaConf
 
-from vernier.train import load_cfg, val_due, val_enabled
+from vernier.train import val_due, val_enabled
 
 
 def _cfg(**kw):

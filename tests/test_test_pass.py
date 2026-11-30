@@ -11,9 +11,8 @@ import json
 import pytest
 
 pytest.importorskip("hydra")
-from omegaconf import DictConfig, OmegaConf  # noqa: E402
+from omegaconf import OmegaConf  # noqa: E402
 
-from vernier.train import load_cfg  # noqa: E402
 from vernier.validate import _as_test_key, _effective_test_cfg, _read_state  # noqa: E402
 
 

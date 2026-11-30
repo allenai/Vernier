@@ -19,7 +19,7 @@ import pytest
 import torch
 from hydra.utils import instantiate
 
-from vernier.phys_head import build_phys_head_spec, predict_phys_head
+from vernier.phys_head import build_phys_head_spec
 from vernier.physics import WindPriorConfig, solver_knobs
 from vernier.train import load_cfg
 

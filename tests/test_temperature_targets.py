@@ -1,28 +1,15 @@
 """Real CPU forwards, codecs, stream routing and wind-only structural losses."""
 
-from types import SimpleNamespace
-
-import pytest
 import torch
 from hydra.utils import instantiate
-from omegaconf import OmegaConf
 
 from tests.test_phys_head_configs import _fake_inputs, _fake_prior_spec
 from vernier.data.dummy import noise_stream_names
-from vernier.data.fm_loader import FMSampleStream, auto_matroshka
-from vernier.data.transforms import _mean_std, residual_to_absolute
-from vernier.metrics import masked_fair_crps, masked_mse
+from vernier.data.transforms import _mean_std
 from vernier.phys_head import (
-    apply_phys_head,
     build_phys_head_spec,
-    phys_head_fm_losses,
-    phys_head_losses,
-    phys_head_sampler,
-    phys_mean_cond,
-    predict_phys_head,
 )
-from vernier.temperature_targets import VARIABLES, apply_temperature_targets, temperature_base, temperature_input
-from vernier.train import _stream_variables, build_prior_spec, eval_flow_loss, eval_sample_metrics
+from vernier.temperature_targets import VARIABLES
 
 
 def setup(mode, kind="fgn", solver="mass", overrides=()):
@@ -134,4 +121,3 @@ def _thermo_prior(spec, batch, cond):
 
     ps = spec["prior_spec"]
     return thermo_prior_fields(ps, batch, prior_physics_inputs(ps, batch, cond, ps["cfg"]))
-

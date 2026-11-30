@@ -1,14 +1,12 @@
 """val.spec_diag: EO-imprint R^2 and band powers on synthetic tiles (vernier/spec_diag.py)."""
 
 import math
-from pathlib import Path
 
 import pytest
 import torch
-from omegaconf import OmegaConf
 
 from vernier import spec_diag
-from vernier.spec_diag import BANDS_M, IMPRINT_BAND_M, spectral_sums, tile_labels
+from vernier.spec_diag import BANDS_M, spectral_sums, tile_labels
 
 N, H = 6, 144
 
@@ -231,4 +229,3 @@ def test_embedding_tile_without_data_drops_out_of_the_imprint_pool(fill):
     out = spectral_sums(gen, prior, eo, elev, nlcd, ["u10", "v10", "t2m", "td"])
     s, c = out["val_specdiag/all/all/u10/r2eo_gen@100_800"]
     assert N - 1 <= c <= N and s == s
-

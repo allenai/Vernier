@@ -9,11 +9,10 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
-from vernier.train import _fgn_station_loss, load_cfg
+from vernier.train import _fgn_station_loss
 from vernier.wind_crps import (
     PolarWindSpec,
     SpeedDirectionSpec,
-    build_wind_crps_spec,
     circular_fair_crps_map,
     joint_wind_fair_energy_map,
     polar_wind_lift,

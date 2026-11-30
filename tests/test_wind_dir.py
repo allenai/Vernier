@@ -233,4 +233,3 @@ def test_combine_gated_components():
 
 def test_test_pass_promotes_gated_keys():
     assert _as_test_key("val_wind/gated/u10/phys/mae") == "test_wind/gated/u10/phys/mae"
-
