@@ -367,6 +367,17 @@ def open_dataset(
     return MaterializedSampleDataset(path, cfg, split, group=group, **kwargs)
 
 
+def worker_context():
+    """How the loaders start their worker processes: by ``fork`` where the platform has it.
+
+    The dataset holds classes built at run time, which cannot be pickled, so the workers must inherit it. Python 3.14
+    made ``forkserver`` the default on Linux, which pickles the dataset and fails; asking for ``fork`` keeps every
+    supported Python on the method the release was tested with. Returns None where ``fork`` does not exist."""
+    import multiprocessing
+
+    return multiprocessing.get_context("fork") if "fork" in multiprocessing.get_all_start_methods() else None
+
+
 # ----------------------------------------------------------------------------- loaders of vernier.train / vernier.validate
 
 
@@ -401,6 +412,7 @@ def release_train_loader(
     )
     if num_workers > 0:
         kw.update(prefetch_factor=prefetch_factor, persistent_workers=True, worker_init_fn=_worker_init_fs)
+        kw.update(multiprocessing_context=worker_context())
     return torch.utils.data.DataLoader(ds, **kw)
 
 
@@ -445,5 +457,6 @@ def release_eval_loader(
             prefetch_factor=int(cfg.val.get("prefetch_factor", int(cfg.trainer.get("prefetch_factor", 2)))),
             persistent_workers=False,
             worker_init_fn=_worker_init_fs,
+            multiprocessing_context=worker_context(),
         )
     return torch.utils.data.DataLoader(ds, **kw)
