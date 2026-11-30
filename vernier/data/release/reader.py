@@ -94,11 +94,51 @@ class RecordContext:
         self.outputs: dict[str, Any] | None = None
 
 
+# Channel order of the stored HRRR reads: the variable lists of the data config the release was built with
+# (``dataset.datasets.<child>.data_vars``). Both children are reads of one forecast on one grid.
+STORED_HRRR_VARIABLES: dict[str, dict[str, tuple[str, ...]]] = {
+    "hrrr": {"lr": ("t2m", "td", "u10", "v10")},
+    "hrrr_cond": {"hrrr_cond": ("cloud_cover", "skin_t", "sp", "soil_moisture")},
+}
+STORED_HRRR_FRAMES = 1  # every record holds the forecast hour of its target, no earlier hour
+
+
+def select_hrrr_variables(name: str, data_vars: dict, outputs: dict[str, Any]) -> dict[str, Any]:
+    """The stored read of HRRR child ``name`` with the channels its config asks for (``data_vars``: ``{key:
+    variables}``). The stored read is returned as it is when the config asks for the stored list. Otherwise the
+    channels are picked by name, from this child's read or from the other HRRR child's (a model without wind
+    outputs reads 2 m temperature as an auxiliary field)."""
+    read = outputs[name]
+    stored = STORED_HRRR_VARIABLES.get(name)
+    if stored is None or {k: tuple(v) for k, v in data_vars.items()} == stored:
+        return read
+    pool: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
+    for child, keys in STORED_HRRR_VARIABLES.items():
+        for key, variables in keys.items():
+            if child in outputs and key in outputs[child]:
+                for channel, variable in enumerate(variables):
+                    pool[variable] = (outputs[child][key][channel], outputs[child][f"{key}__geo"])
+    out = {k: v for k, v in read.items() if k not in stored and k.removesuffix("__geo") not in stored}
+    geo = read[f"{next(iter(stored))}__geo"]
+    for key, variables in data_vars.items():
+        missing = [v for v in variables if v not in pool]
+        if missing:
+            raise ValueError(
+                f"dataset child {name!r}: the release does not store the HRRR variable(s) {missing} "
+                f"(stored: {sorted(pool)})"
+            )
+        if any(not torch.equal(pool[v][1], geo) for v in variables):
+            raise ValueError(f"dataset child {name!r}: {list(variables)} are stored on different grids")
+        out[key] = torch.stack([pool[v][0] for v in variables])
+        out[f"{key}__geo"] = geo
+    return out
+
+
 def _record_getitem(self, query):  # noqa: ARG001 — the query is the record's (its fetch box is stored)
     out = self._records.outputs
     if out is None or self._record_key not in out:
         raise RuntimeError(f"dataset child {self._record_key!r}: no release record loaded")
-    return out[self._record_key]
+    return select_hrrr_variables(self._record_key, self.data_vars, out)
 
 
 _RECORD_CLASSES: dict[type, type] = {}
@@ -163,6 +203,12 @@ def build_stream(
 
     cfg = cast(DictConfig, OmegaConf.create(OmegaConf.to_container(cfg, resolve=False)))
     OmegaConf.register_new_resolver("len", len, replace=True)
+    window = int(OmegaConf.select(cfg, "forecast_corrector.window_hours", default=1) or 1)
+    if window != STORED_HRRR_FRAMES:
+        raise ValueError(
+            f"forecast_corrector.window_hours={window}: the release stores {STORED_HRRR_FRAMES} HRRR frame per "
+            "sample (the forecast hour of the target), so a longer input window cannot be read from it"
+        )
     if model is None:
         model = instantiate(cfg.model)
     extra = tuple(extra_keys) if extra_keys is not None else prior_extra_dataset_keys(cfg)

@@ -1,0 +1,11 @@
+# @package _global_
+# Ablation "Plain L2" (Loss). Squared error on u, v, T and Td with equal weights: no wind-speed term
+# and no direction term.
+defaults:
+  - /vernier_det
+  - _self_
+loss_weights: null
+derived:
+  enabled: false
+  variables: null
+  polar_direction_weight: 0

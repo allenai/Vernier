@@ -1,0 +1,36 @@
+# @package _global_
+# Ablation "No prior" (Finescale streams). No physics prior in the encoder or the decoder: the wind
+# mean is the registered HRRR wind and T, Td are the interpolated HRRR.
+# - The spectral loss compares the output with the wind prior, so it is off.
+# - Without a prior the decoder's tokens are constant in space at the start, so its heads start at
+#   N(0, 1e-4) instead of zero, and the gradient-spike guard is off (it would skip most early steps).
+defaults:
+  - /vernier_det
+  - _self_
+prior:
+  wind_mean: background
+  alpha_net_weights: null
+  H0: 1068.0
+  proj3d_remove: full
+  proj3d_pad_px: 0
+  proj3d_terrain_sigma_px: 0.0
+  speed_k0: 0.0
+  speed_k1: 0.0
+  thermo:
+    gamma_t: 0
+    gamma_td: 0
+    gamma_td_up: null
+    gamma_t_stab: 0
+    gamma_eff_max: 0.0098
+    td_cap: false
+    td_valley_k: 0.0
+    td_valley_d: 150.0
+model:
+  conv_decoder:
+    head_init_std: 1.0e-4
+trainer:
+  grad_skip_factor: 0
+phys_head:
+  spec_weight: 0.0
+  spec_bands_m: [[600, 800], [400, 600], [200, 400]]
+  spec_ref_extrap: false

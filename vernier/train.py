@@ -3365,11 +3365,9 @@ def eval_sample_metrics(
                 if tuple(_um.shape[-2:]) == tuple(gen_fe.shape[-2:]):
                     _uvp = torch.stack([_um, _vm], 1)
             _rs = prior_spec["resid_std"].flatten() if prior_spec is not None and "resid_std" in prior_spec else None
-            _uvi: tuple[int, int] = (
-                (int(prior_spec["uv_idx"][0]), int(prior_spec["uv_idx"][1]))
-                if prior_spec is not None and "uv_idx" in prior_spec
-                else (2, 3)
-            )
+            # the wind channels; none for a model without wind outputs (its spec carries uv_idx None)
+            _uv_spec = prior_spec.get("uv_idx", (2, 3)) if prior_spec is not None else (2, 3)
+            _uvi: tuple[int, ...] = () if _uv_spec is None else (int(_uv_spec[0]), int(_uv_spec[1]))
             # member 0 -> val/<var>/imprint2/*; the member mean (E > 1) -> val_ens_mean/<var>/imprint2/*
             for _pfx, _gfe in (("val", gen_fe), ("val_ens_mean", gen_fe_ens)):
                 if _gfe is None:

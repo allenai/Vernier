@@ -1,0 +1,8 @@
+# @package _global_
+# Ablation "No speed CRPS" (Loss). The wind-speed CRPS term has weight zero; the energy score on
+# (u, v) and the CRPS on T and Td remain.
+defaults:
+  - /vernier_prob_weather
+  - _self_
+loss_weights:
+  wind_speed: 0.0

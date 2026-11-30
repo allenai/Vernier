@@ -1,0 +1,12 @@
+# @package _global_
+# Ablation "MC dropout only" (Stochasticity source). No noise input: the members differ only by their
+# dropout masks, drawn independently for each member in training and at evaluation.
+defaults:
+  - /vernier_prob_weather
+  - _self_
+fgn:
+  noise_enabled: false
+  mode: fgn
+  surface_source: null
+  dropout:
+    train: independent

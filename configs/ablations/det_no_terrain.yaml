@@ -1,0 +1,10 @@
+# @package _global_
+# Ablation "No terrain" (Finescale streams). Terrain is read by neither the encoder nor the decoder.
+# The physics prior still reads elevation.
+defaults:
+  - /vernier_det
+  - _self_
+token_streams_off: [terrain]
+model:
+  conv_decoder:
+    skip_inputs: [aef, xt]

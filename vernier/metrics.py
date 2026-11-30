@@ -581,7 +581,7 @@ def imprint2_sums(
     z0: torch.Tensor | None,
     uv_prior: torch.Tensor | None,
     resid_std: torch.Tensor | None,
-    uv_idx: tuple[int, int] = (2, 3),
+    uv_idx: tuple[int, ...] = (2, 3),
     flat_std_z: float = 20.0 / 693.0,
     calm_ms: float = 1.0,
     margin: int = 4,

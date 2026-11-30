@@ -136,3 +136,17 @@ def test_imprint2_degenerate_tiles_stay_finite():
     for k in ("0/pcorr_edge_emb@200_400", "0/hsic_emb@200_400"):
         sm, n = out[k]
         assert n <= B and torch.isfinite(sm), (k, sm, n)
+
+
+def test_imprint2_without_wind_channels():
+    """A model for T and Td alone: no wind prior and no wind pair (``uv_idx=()``), so both channels get the
+    non-wind diagnostics and no wind key is written."""
+    from vernier.metrics import imprint2_sums
+
+    emb, terrain, z0, _uv, g = _fields()
+    delta = torch.randn(4, 2, 64, 64, generator=g)
+    out = imprint2_sums(delta, emb, terrain, z0, None, torch.tensor([3.0, 5.0]), uv_idx=())
+    assert out and all(torch.isfinite(sm) and torch.isfinite(n) for sm, n in out.values())
+    heads = {k.split("/", 1)[0] for k in out}
+    assert heads == {"0", "1"}
+    assert {"0/corr_tpi300@200_400", "1/corr_tpi300@200_400"} <= set(out)  # written for non-wind channels only
