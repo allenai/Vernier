@@ -1,7 +1,7 @@
 """The manifest of a release: one line per file with its size and sha256, and the tools that build and check it.
 
-    python -m vernier.data.release.manifest build /path/to/vernier-training_v1.zarr MANIFEST.tsv
-    python -m vernier.data.release.manifest check /path/to/vernier-training_v1.zarr MANIFEST.tsv
+    python -m vernier.data.release.manifest build /path/to/vernier-training_v1.1.zarr MANIFEST.tsv
+    python -m vernier.data.release.manifest check /path/to/vernier-training_v1.1.zarr MANIFEST.tsv
 
 ``build`` is run once, by whoever hosts the store; the manifest is published at ``<store address>/MANIFEST.tsv``.
 ``check`` compares a local copy with it and lists files that are missing, have another size or another hash;

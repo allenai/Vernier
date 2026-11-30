@@ -17,7 +17,7 @@ forecast fields and the station observations), and the static rasters (terrain, 
 :func:`release_eval_loader` are the loaders of ``vernier.train`` / ``vernier.validate``. The run config names the release::
 
     release:
-      path: /path/to/vernier-training_v1.zarr
+      path: /path/to/vernier-training_v1.1.zarr
       group: spatio_temporal   # or operational
 
 Nothing outside the release is opened. The stored HRRR-analysis reference of each validation / test record
@@ -51,7 +51,7 @@ def release_cfg(cfg: DictConfig) -> DictConfig:
     if node is None or not node.get("path"):
         raise ValueError(
             "release.path is not set: point it at the materialized release, e.g. "
-            "release.path=/path/to/vernier-training_v1.zarr (or set the VERNIER_RELEASE environment variable)"
+            "release.path=/path/to/vernier-training_v1.1.zarr (or set the VERNIER_RELEASE environment variable)"
         )
     return node
 
@@ -356,7 +356,7 @@ def open_dataset(
     ``spatio_temporal``, ``vernier_det_operational`` for ``operational``; the probabilistic models read the same
     samples)::
 
-        train = open_dataset("/path/to/vernier-training_v1.zarr", "train")
+        train = open_dataset("/path/to/vernier-training_v1.1.zarr", "train")
         sample = train[0]
     """
     from vernier.train import load_cfg

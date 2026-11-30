@@ -1,4 +1,4 @@
-"""Reader of the materialized data release (``vernier-training_v1.zarr``).
+"""Reader of the materialized data release (``vernier-training_v1.1.zarr``).
 
 The release stores every sample Vernier-Det and Vernier-Prob were trained, validated and tested on: per sample, the
 sampling trace and the raw reads of the per-sample dataset children (HRRR forecast fields, station observations), and

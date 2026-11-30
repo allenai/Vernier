@@ -1,6 +1,6 @@
 # The training data
 
-`vernier-training_v1.zarr` holds every sample Vernier-Det and Vernier-Prob were trained, validated and tested on.
+`vernier-training_v1.1.zarr` holds every sample Vernier-Det and Vernier-Prob were trained, validated and tested on.
 A model is trained, validated and tested from this one store; nothing else is read.
 
 How the store was made, what was checked, and what release v1.1 removes for licensing reasons is described in
@@ -20,7 +20,7 @@ One Zarr v2 store of 525 GB (489 GiB) in about 246,000 files, with two datasets:
 | | `test` | 50,000 | January–September 2026: the operational results table, HRRR domain |
 
 ```
-vernier-training_v1.zarr/
+vernier-training_v1.1.zarr/
   spatio_temporal/
     train/  val/  test/     one group per split; rows are samples in index order
     configs/  ...           the configs and provenance of the runs
@@ -48,18 +48,18 @@ row cannot be trained from it), the AlphaEarth embedding, and the Pacific Northw
 ## Download
 
 ```bash
-python -m vernier.data.release.download /data/vernier-training_v1.zarr --url <address of the hosted store>
+python -m vernier.data.release.download /data/vernier-training_v1.1.zarr --url <address of the hosted store>
 ```
 
 `--group spatio_temporal` fetches one dataset, and `--group spatio_temporal --split test` one split of it, each with
 the static rasters and the metadata it needs (so no download is smaller than 394 GB). The address can also be given as `$VERNIER_RELEASE_URL`. Every file is
 checked against the manifest as it arrives. An interrupted download resumes: files already present with the right size
-are kept. At the end the command reads 64 samples back and compares them with the hashes stored in the release.
+are kept. At the end the command reads 64 samples back through the loader.
 
 Then point the code at the store:
 
 ```bash
-export VERNIER_RELEASE=/data/vernier-training_v1.zarr
+export VERNIER_RELEASE=/data/vernier-training_v1.1.zarr
 ```
 
 ## Check a copy
@@ -70,16 +70,15 @@ python -m vernier.data.release.verify $VERNIER_RELEASE --group spatio_temporal -
 ```
 
 `manifest check` takes the same `--group` and `--split` as the download, and `--sizes-only` skips the hashes.
-`verify` reads samples through the loader and compares each with the hash stored when the release was built. Only
-training samples can be compared this way: the stored hash of a validation or test sample also covers a field this
-code does not read.
+`verify` reads samples through the loader, which shows that this code can use the copy. The store ships no per-sample
+hashes, so the manifest check is what proves the files are intact.
 
 ## Read it as a dataset
 
 ```python
 from vernier.data.release.reader import open_dataset
 
-train = open_dataset("/data/vernier-training_v1.zarr", "train", group="spatio_temporal")
+train = open_dataset("/data/vernier-training_v1.1.zarr", "train", group="spatio_temporal")
 sample = train[0]   # the model-ready tensors of sample 0
 ```
 
@@ -92,7 +91,7 @@ sample = train[0]   # the model-ready tensors of sample 0
 ## For whoever hosts the store
 
 ```bash
-python -m vernier.data.release.manifest build /path/to/vernier-training_v1.zarr MANIFEST.tsv --workers 64
+python -m vernier.data.release.manifest build /path/to/vernier-training_v1.1.zarr MANIFEST.tsv --workers 64
 ```
 
 Publish the result as `MANIFEST.tsv` at the root of the hosted store. Any server that serves the files over HTTPS
