@@ -751,7 +751,7 @@ class StreamRandomCrop:
         generator: the ``torch.Generator`` of the random offsets (the loader re-seeds it per sample).
         register_cells: registered coarse cells per crop side for every ``register_keys`` key
             (None = the footprint over the key's grid rounded up, the training rule: 5 for the
-            144 px tile). A Searchlight domain (``val.searchlight``) sets it so the tile's
+            144 px tile). A larger domain cut by this loader sets it so the tile's
             registered lattice (144 px / 5 = 28.8 px) continues across the domain: 25 at 720 px,
             45 at 1296 px, where the training rule would give 24 / 44 (3 km) cells.
     """

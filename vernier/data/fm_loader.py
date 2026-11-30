@@ -954,8 +954,8 @@ def _resolve_hrrr_registered(cfg_data, flag: bool | None) -> bool:
 
 def _resolve_register_cells(cfg_data) -> int | None:
     """The run config's top-level ``hrrr_register_cells`` (absent / null = None): registered HRRR cells
-    per crop side (StreamRandomCrop ``register_cells``). Only a Searchlight domain sets it; training
-    and the tile validator keep the default rule."""
+    per crop side (StreamRandomCrop ``register_cells``). Only a domain larger than the training tile sets
+    it; training and the validator keep the default rule."""
     root = cfg_data._get_root() if isinstance(cfg_data, DictConfig) else None
     value = root.get("hrrr_register_cells", None) if isinstance(root, DictConfig) else None
     return None if value is None else int(value)
