@@ -1,7 +1,7 @@
 """Download a release, or one dataset or split of it, and check every file against the manifest.
 
-    python -m vernier.data.release.download /data/vernier-training_v1.zarr --url https://<host>/vernier-training_v1.zarr
-    python -m vernier.data.release.download /data/vernier-training_v1.zarr --group spatio_temporal --split test
+    python -m vernier.data.release.download /data/vernier-training_v1.1.zarr --url https://<host>/vernier-training_v1.1.zarr
+    python -m vernier.data.release.download /data/vernier-training_v1.1.zarr --group spatio_temporal --split test
 
 The address is ``--url`` or ``$VERNIER_RELEASE_URL``: an ``http(s)://`` address, or a folder (a mounted copy). The
 store's manifest (``<address>/MANIFEST.tsv``, see :mod:`vernier.data.release.manifest`) lists every file with its size
@@ -138,7 +138,7 @@ def download(
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("dest", help="local folder of the store, e.g. /data/vernier-training_v1.zarr")
+    ap.add_argument("dest", help="local folder of the store, e.g. /data/vernier-training_v1.1.zarr")
     ap.add_argument("--url", default=os.environ.get(ENV_URL), help=f"address of the hosted store (default: ${ENV_URL})")
     ap.add_argument("--group", default=None, choices=mf.GROUPS, help="one dataset only (default: both)")
     ap.add_argument("--split", default=None, choices=mf.SPLITS, help="one split of --group only")

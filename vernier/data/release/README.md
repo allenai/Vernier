@@ -1,17 +1,12 @@
 # Vernier training data, release v1.1
 
-> **Status:** v1.1 is being prepared. Until it is published, the code, the tests and [docs/data.md](../../../docs/data.md)
-> name v1 (`vernier-training_v1.zarr`), which has the same layout. The numbers marked *pending* below are filled in
-> when the store is final. To download, check and read a store, see [docs/data.md](../../../docs/data.md); this page
-> describes what the store is and how it was made.
-
 `vernier-training_v1.1.zarr` holds the samples on which Vernier-Det and Vernier-Prob were trained, validated and tested
 for both results tables of the paper. It is one Zarr v2 store, about 525 GB, with consolidated metadata. It is
 self-contained: the unchanged data loader rebuilds every model-ready sample from the store alone, without the sampler,
 the station catalog, or the HRRR, station and surface archives.
 
-Release v1.1 is v1 with the observations of seven non-permissively licensed station networks removed and without the
-per-sample hashes. [Station networks removed](#v11-station-networks-removed-for-licensing) describes the change and
+Release v1.1 is v1 with the observations of seven non-permissively licensed station networks removed, without the HRRR
+analysis, and without per-sample hashes. [Station networks removed](#v11-station-networks-removed-for-licensing) describes the change and
 [Station-hours removed](#station-hours-removed) lists its cost per split.
 
 ## Contents
@@ -31,8 +26,7 @@ Each record holds:
 * **The raw reads of the per-sample inputs:**
   * the HRRR forecast fields;
   * the station observations of the 28.8 × 28.8 km fetch window on the 100 m grid: four variables (10 m u and v, 2 m
-    temperature and dew point), a validity mask per variable, and each station's index and pixel;
-  * for the evaluation splits only, the co-located HRRR analysis.
+    temperature and dew point), a validity mask per variable, and each station's index and pixel.
 
 Tensors are stored losslessly; sparse ones are stored as their non-fill values and indices.
 
@@ -43,7 +37,7 @@ The store also embeds what the loader needs besides the samples:
 
 * the resolved run configurations;
 * the normalization statistics, the split regions and the grid definition;
-* coordinate-only copies of the HRRR archives, which the loader opens for metadata (`meta/`).
+* a coordinate-only copy of the HRRR forecast archive, which the loader opens for metadata (`meta/`).
 
 Each dataset's `provenance.json` gives the runs, the split definitions and the verification results.
 
@@ -63,8 +57,8 @@ Each dataset's `provenance.json` gives the runs, the split definitions and the v
    * NLCD land cover was used only for the land-cover groups of the stratified evaluation, which therefore cannot be
      computed from the store.
 
-   All records were verified again after the removal.
-4. **Self-contained store.** The configurations, statistics, regions, grid and HRRR coordinate stubs listed under
+   All records were verified again after the removal. v1.1 also drops the HRRR analysis (step 8).
+4. **Self-contained store.** The configurations, statistics, regions, grid and HRRR coordinate stub listed under
    [Contents](#contents) are embedded, so a copy of the store is all a user needs besides the code.
 5. **Retraining check.** We retrained the models of both tables from the store alone, with the original
    configurations, seeds and step counts. Each Vernier-Prob arm started from the Vernier-Det retrained on the store, and
@@ -72,8 +66,14 @@ Each dataset's `provenance.json` gives the runs, the split definitions and the v
 6. **Licensing (v1.1).** The observations of seven station networks whose licenses do not permit redistribution were
    removed ([below](#v11-station-networks-removed-for-licensing)).
 7. **Per-sample hashes removed (v1.1).** The per-sample hash arrays (`hash`, `hash_v0`) were needed only for step 2,
-   and they no longer match the edited records, so they are not shipped. The split attribute `hash_rule = "v2"` stays
-   only as the reader's flag that roughness and NLCD are not stored.
+   and they no longer match the edited records. They are not shipped, and neither is any attribute describing them.
+8. **HRRR analysis removed (v1.1).** The evaluation splits of v1 also held the co-located HRRR analysis (`an_ref`,
+   about 500 MB). It fed only the validator's analysis baseline metrics; no model reads it, and no table of the paper
+   uses those metrics. v1.1 does not store it, nor its coordinate stub. The HRRR-analysis normalization statistics the
+   models use are part of the embedded statistics and are unchanged.
+
+Each split's attribute `not_stored` lists the loader inputs that the store leaves out (`roughness`, `nlcd`, `an_ref`).
+The reader builds samples without them and turns off the evaluation features that would need them.
 
 ## Retraining from the store
 
@@ -115,6 +115,9 @@ the spread–skill ratio (SSR) and member R_pair of the 64-member ensemble. ws i
 | CO_E-470 | 2 | 9 |
 | **Total** | | **414** |
 
+Of the 414 stations, 195 appear in at least one stored sample: WT-Meso 123, WSAgMet 31, NDAWN 25, PSU-PATC 10 and
+CO_E-470 6. No CAIC or SDSMeso station appears in any sample.
+
 The stations were identified by the provider field of the merged MADIS station catalog. Every record that lists one of
 them was edited as follows:
 
@@ -141,10 +144,10 @@ Station-hours that recur in overlapping samples are counted once per sample.
 
 | Dataset | Split | Samples changed | Station-hours, v1 | Removed | Share |
 |---|---|---:|---:|---:|---:|
-| `spatio_temporal` | `train` (window) | *pending* | *pending* | *pending* | *pending* |
+| `spatio_temporal` | `train` (window) | 174,834 | 129,896,591 | 61,806 | 0.05% |
 | | `val` (scored crop) | 1,494 | 225,844 | 477 | 0.21% |
 | | `test` (scored crop) | 0 | 222,388 | 0 | 0 |
-| `operational` | `train` (window) | *pending* | *pending* | *pending* | *pending* |
+| `operational` | `train` (window) | 204,246 | 136,930,324 | 94,796 | 0.07% |
 | | `val` (scored crop) | 14 | 25,468 | 5 | 0.02% |
 | | `test` (scored crop) | 141 | 264,960 | 75 | 0.03% |
 
@@ -154,13 +157,21 @@ In the full fetch windows of the evaluation splits, v1.1 removes:
 * operational val: 20 of 71,354;
 * operational test: 265 of 758,382.
 
-Per network, as scored station-hours (fetch-window station-hours, stations):
+Per network: station-hours removed (stations with at least one removed station-hour). Training splits are counted in
+the fetch window and evaluation splits in the scored crop, as above.
 
-| Network | `spatio_temporal/val` | `operational/val` | `operational/test` | train splits |
-|---|---:|---:|---:|---|
-| WT-Meso | 269 (298, 19) | 0 | 0 | *pending* |
-| CO_E-470 | 208 (814, 3) | 5 (20, 3) | 75 (265, 6) | *pending* |
-| NDAWN, CAIC, WSAgMet, SDSMeso, PSU-PATC | 0 | 0 | 0 | *pending* |
+| Network | `spatio_temporal/train` | `spatio_temporal/val` | `operational/train` | `operational/val` | `operational/test` |
+|---|---:|---:|---:|---:|---:|
+| WT-Meso | 46,726 (84) | 269 (19) | 53,920 (123) | 0 | 0 |
+| CO_E-470 | 14,940 (3) | 208 (3) | 40,696 (6) | 5 (3) | 75 (6) |
+| WSAgMet | 68 (21) | 0 | 94 (23) | 0 | 0 |
+| NDAWN | 43 (19) | 0 | 53 (25) | 0 | 0 |
+| PSU-PATC | 29 (8) | 0 | 33 (10) | 0 | 0 |
+| CAIC, SDSMeso | 0 | 0 | 0 | 0 | 0 |
+| **Total** | **61,806** | **477** | **94,796** | **5** | **75** |
+
+The same observation can appear in several overlapping samples. Counted once per station and hour, the store held
+120,602 distinct station-hours of these networks: WT-Meso 74,219, CO_E-470 46,315, WSAgMet 32, NDAWN 25 and PSU-PATC 11.
 
 **Effect on the paper's evaluation:**
 
@@ -173,5 +184,13 @@ Per network, as scored station-hours (fetch-window station-hours, stations):
 
 * The observations of the seven networks above are removed from the `stations` group of every split. Only the
   `stations_x`, `stations_mask`, `stations_sid`, `stations_yx` and `meta/n_stations` leaves change.
-* The `hash` and `hash_v0` arrays are removed from every split.
+* The `hash` and `hash_v0` arrays are removed from every split, together with the `hash_rule` attributes and the
+  sample-hash rule in the provenance.
+* The HRRR analysis is removed: the `an_ref` groups of the validation and test splits, their codec templates, and
+  `meta/hrrr_analysis.zarr`.
+* Each split's attributes list what the store leaves out (`not_stored`).
 * The provenance and attributes record the change (`v1_1`, `masked_networks` and `masked_counts`).
+
+## Using the store
+
+Downloading, checking and reading the store with this code is described in [docs/data.md](../../../docs/data.md).
