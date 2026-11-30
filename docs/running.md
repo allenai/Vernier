@@ -67,6 +67,7 @@ process list and the shell history.
 
 The configs are the paper's: 8 GPUs with 80 GB each, 280 samples per GPU for Vernier-Det and 140 for Vernier-Prob,
 bf16 autocast and `torch.compile`.
+The paper's Vernier-Prob runs used 4 larger GPUs with 280 samples each, which is the same global batch of 1,120.
 
 - **Fewer or smaller GPUs:** lower `batch_size` (samples per GPU). The learning rate follows the global batch size
   (`optim.lr_scaling: sqrt`). A run with another global batch size is a different training run from the paper's.
@@ -142,3 +143,36 @@ is somewhere else:
 ```bash
 python -m vernier.validate /scratch/runs/<run> --data /data/vernier-training_v1.1.zarr val.rescore=final.pt
 ```
+
+### The paper's tables
+
+The tables score all 50,000 draws of the test split. Vernier-Prob is two checkpoints scored as one ensemble of
+32 + 32 members.
+
+```bash
+# Vernier-Det
+torchrun --standalone --nproc_per_node=8 -m vernier.validate <det run> val.rescore=final.pt \
+    eval_split=test val.n_samples=50000 val.rescore_tag=test
+
+# Vernier-Prob: the HRRR-conditioned arm and the global arm
+torchrun --standalone --nproc_per_node=8 -m vernier.validate <prob run A> val.rescore=final.pt \
+    eval_split=test val.n_samples=50000 val.rescore_tag=test \
+    val.crps_members=64 val.batch_size=640 val.struct_members=true \
+    "val.rescore_ensemble=[final.pt,<prob run B>/final.pt]"
+```
+
+- **Splits.** The run's dataset decides the table: `spatio_temporal` is the main results table, `operational` the
+  operational one.
+- **Batch size.** `val.batch_size` must be a multiple of the member count.
+- **Time.** On 8 GPUs an ensemble takes about 40 minutes and a Vernier-Det rescore a few minutes.
+- **Result.** `<run>/rescore_test.json`. Its keys keep the `val` prefix on every split:
+
+| Column | Key in the result file |
+|---|---|
+| MAE, bias | `val/<var>/phys/mae`, `val/<var>/phys/bias` with `<var>` = `wind_speed`, `t2m`, `td` |
+| Direction MAE | `val_wind/dir/mae` |
+| R_pair | `val/struct/<var>/r_sub` |
+| Ensemble-mean MAE | `val_ens_mean/wind_speed_mean_members/mae`, `val_ens_mean/t2m/mae`, `val_ens_mean/td/mae`, `val_non_calm/ens_mean/dir/mae` |
+| fCRPS | `val_ens/<var>/crps`, and `val_ens/dir/crps` |
+| SSR | `val_ens/<var>/spread_skill` |
+| Member R_pair | `val_ens_member/struct/<var>/r_sub_mean` (needs `val.struct_members=true`) |

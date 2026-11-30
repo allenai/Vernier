@@ -3,7 +3,7 @@
 The HiRO-ACE Fig. 2b analogue for tiles: one radially averaged power spectrum per tile and curve, summed over every
 scored tile of the set, saved as ``mean_psd_<rescore_tag>.npz`` in the run dir. Curves: ``model`` (the scored member's
 physical field on the target grid), ``prior`` (the physics prior, same grid), ``hrrr_fc`` / ``hrrr_an`` (the coarse
-conditioner and the analysis reference at their NATIVE 3 km spacing, so those curves stop at the 6 km Nyquist).
+conditioner, named after its mode, at its NATIVE 3 km spacing, so that curve stops at the 6 km Nyquist).
 Variables: ``u10 v10 ws t2m td`` (``ws`` = per-pixel ``hypot(u10, v10)`` of each curve's own field), whichever the run
 carries. Different runs of the same split share ``prior`` / ``hrrr_*`` tiles: ``scripts/plot_mean_psd.py`` checks that
 those curves agree before overlaying the ``model`` curves.

@@ -28,7 +28,6 @@ def test_non_calm_matches_explicit_station_subset_all_applicable_families(determ
         x = x[:1]
     kw = dict(
         background=y + 1,
-        analysis=y + 2,
         prior=y + 3,
         deterministic=deterministic,
         wf_reference=True,

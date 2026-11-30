@@ -8,4 +8,3 @@ defaults:
   - _self_
 phys_head:
   spec_weight: 0.0
-batch_size: 280  # per GPU, on 4 GPUs: the same global batch as 140 on 8
