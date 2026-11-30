@@ -33,6 +33,10 @@ dependencies = [
     "python-dotenv>=1.2.2",
 ]
 
+[project.optional-dependencies]
+# Decodes the HRRR GRIB files that `python -m vernier.searchlight` downloads (docs/searchlight.md).
+hrrr = ["eccodes>=2.39", "eccodeslib"]  # the Python interface and the ecCodes library itself
+
 [project.scripts]
 vernier-train = "vernier.train:main"
 

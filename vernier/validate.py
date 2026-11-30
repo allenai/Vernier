@@ -962,7 +962,12 @@ def run(run_dir: Path, cfg: DictConfig) -> None:
     ens_paths = rescore_ensemble_paths(run_dir, cfg, raw_model, external=bool(external))
     ens_extra: list[tuple[torch.nn.Module, EMA]] = []
     ens_steps: list[int] = []  # each ensemble checkpoint's own step, filled at load
-    ens_cfgs: list[DictConfig | None] = []  # each extra checkpoint's build config (None = cfg), for val.searchlight
+    ens_cfgs: list[DictConfig | None] = []  # each extra checkpoint's build config (None = cfg)
+    if bool(OmegaConf.select(cfg, "val.searchlight.enabled", default=False)):
+        raise SystemExit(
+            "val.searchlight is not an option of the validator. Run Searchlight with `python -m vernier.searchlight` "
+            "(docs/searchlight.md)."
+        )
     for _p in ens_paths[1:]:
         # a checkpoint of another noise architecture (its run's own fgn.*) is built from its own fgn settings
         ens_cfgs.append(ensemble_member_cfg(run_dir, cfg, _p))
@@ -1015,10 +1020,6 @@ def run(run_dir: Path, cfg: DictConfig) -> None:
     ph_spec = build_phys_head_spec(cfg, prior_spec, raw_model, verbose=is_main(rank))
     if external:  # the stand-in is the whole prediction: no prior or physics head around it
         prior_spec = ph_spec = None
-    # val.searchlight (vernier.inference.searchlight_tiles): every kept draw is inferred as the CENTRE of a larger
-    # Searchlight domain and its centre crop is scored by the unchanged pass below (a prediction_provider).
-    if bool(OmegaConf.select(cfg, "val.searchlight.enabled", default=False)):
-        raise NotImplementedError("val.searchlight: Searchlight inference is not part of this package yet")
 
     # --- ONE-SHOT RESCORE: `val.rescore=<ckpt>` (a file name in run_dir, e.g.
     # final.pt / best.pt / ckpt_0003000.pt) scores that ONE checkpoint with the CURRENT

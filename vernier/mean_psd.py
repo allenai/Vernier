@@ -8,10 +8,9 @@ Variables: ``u10 v10 ws t2m td`` (``ws`` = per-pixel ``hypot(u10, v10)`` of each
 carries. Different runs of the same split share ``prior`` / ``hrrr_*`` tiles: ``scripts/plot_mean_psd.py`` checks that
 those curves agree before overlaying the ``model`` curves.
 
-The Searchlight eval (``vernier.inference.searchlight_eval``) feeds the same accumulator with windows cut from each dense
-domain (:func:`window_origins`): by default ONE window per domain, the largest square inside the cell mask, so the
-curves reach the domain size (~1000 km) instead of a training tile's 14.4 km; ``psd_tile_px=144`` gives the crop
-eval's windows instead (comparable with a crop-eval npz).
+A dense domain (a Searchlight forecast) can feed the same accumulator with windows cut by :func:`window_origins`:
+ONE window per domain, the largest square inside the domain mask, so the curves reach the domain size instead of a
+training tile's 14.4 km; a window of 144 px gives the tile evaluation's windows instead.
 
 Estimator (``ring_psd``): tile mean removed; 2-D Hann window on fields of at least ``MIN_WINDOW_PX`` px (power
 compensated by ``1 / mean(w^2)``; the 5-6 px HRRR patch under a training tile is too small to window and is taken

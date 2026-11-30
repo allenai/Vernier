@@ -6,7 +6,8 @@ Vernier corrects HRRR forecasts of 10 m wind, 2 m temperature and dew point to a
 observations. Vernier-Det gives one field; Vernier-Prob gives an ensemble.
 
 This repository trains and evaluates the models of the paper from one released dataset: Vernier-Det, Vernier-Prob, the
-ablation rows and the trained baselines (U-Net, CorrDiff).
+ablation rows and the trained baselines (U-Net, CorrDiff). Searchlight then forecasts a whole region with a trained
+model.
 
 ## Install
 
@@ -100,6 +101,20 @@ python -m vernier.convert_checkpoint old/final.pt $VERNIER_RUNS/vernier_det/fina
 ```
 
 The folder of the new file is then a run folder for `vernier.validate`, and the file is a valid `init_weights`.
+
+## Forecast a region
+
+Searchlight runs a trained model over a region of any size, one forward pass per forecast hour. It downloads the
+HRRR forecast itself and reads terrain and embedding from the data release:
+
+```bash
+pip install 'vernier[hrrr]'      # once: the GRIB decoder for the HRRR download
+python -m vernier.searchlight /models/vernier-prob-hrrr-ops --region region.geojson \
+    --init 2025-01-07T00 --valid 2025-01-07T15 --members 32 --out /scratch/forecast
+```
+
+[docs/searchlight.md](docs/searchlight.md) describes the inputs and outputs, ensembles of two checkpoints and
+`--noise-key`, which keeps each member coherent across the lead times of a forecast.
 
 ## Tests
 
