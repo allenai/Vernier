@@ -11,9 +11,12 @@ from hydra.utils import instantiate
 from omegaconf import OmegaConf
 
 from tests.test_warm_start import _cfg, _checkpoint
-from vernier.convert_checkpoint import _OLD_CLASS, _OLD_MODULE, _OLD_PACKAGE, convert, main, rename, weights_digest
+from vernier.convert_checkpoint import _OLD_CLASS, _OLD_MODULE, convert, main, rename, weights_digest
 from vernier.ddp import EMA
 from vernier.forecast_oneshot import load_oneshot_weights
+
+
+_OLD_PACKAGE = "oldpkg"  # any name: the converter reads it from the stored model target
 
 
 def _old_names(value):
