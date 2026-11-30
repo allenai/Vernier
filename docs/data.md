@@ -23,10 +23,9 @@ One Zarr v2 store of 525 GB (489 GiB) in about 246,000 files, with two datasets:
 vernier-training_v1.1.zarr/
   spatio_temporal/
     train/  val/  test/     one group per split; rows are samples in index order
-    configs/  ...           the configs and provenance of the runs
   operational/              same structure
   static/                   terrain and the OlmoEarth embedding, only the chunks the samples touch
-  meta/                     HRRR coordinates and the small files the loader reads (normalisation statistics, regions)
+  meta/                     the coordinates of the HRRR forecast archive
   MANIFEST.tsv              size and sha256 of every file
 ```
 

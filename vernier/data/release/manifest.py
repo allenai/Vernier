@@ -86,7 +86,7 @@ def select(entries: list[Entry], group: str | None = None, split: str | None = N
 
     A group needs its own folder plus everything outside the group folders (the static rasters, ``meta`` and the root
     metadata). A split needs, of its group's folder, that split plus the group's files outside the split folders
-    (configs, provenance)."""
+    (attributes, static coverage)."""
     if split is not None and group is None:
         raise ValueError("a split needs its group")
     if group is None:

@@ -33,13 +33,9 @@ Tensors are stored losslessly; sparse ones are stored as their non-fill values a
 The static surface layers (terrain and the 64-dimensional OlmoEarth embeddings) are stored once under `static/` and
 shared by both datasets. They are byte-identical copies of the source chunks that some sample's fetch box touches.
 
-The store also embeds what the loader needs besides the samples:
-
-* the resolved run configurations;
-* the normalization statistics, the split regions and the grid definition;
-* a coordinate-only copy of the HRRR forecast archive, which the loader opens for metadata (`meta/`).
-
-Each dataset's `provenance.json` gives the runs, the split definitions and the verification results.
+Besides the samples, the store holds a coordinate-only copy of the HRRR forecast archive, which the loader opens for
+metadata (`meta/`). The run configurations, the normalization statistics, the split regions and the grid definition
+are part of this repository (`configs/` and `vernier/data/`), not of the store.
 
 ## How the data were prepared for release
 
@@ -58,8 +54,8 @@ Each dataset's `provenance.json` gives the runs, the split definitions and the v
      computed from the store.
 
    All records were verified again after the removal. v1.1 also drops the HRRR analysis (step 8).
-4. **Self-contained store.** The configurations, statistics, regions, grid and HRRR coordinate stub listed under
-   [Contents](#contents) are embedded, so a copy of the store is all a user needs besides the code.
+4. **Self-contained store.** The HRRR coordinate stub is embedded, and the configurations, statistics, regions and
+   grid definition ship with the code, so a copy of the store is all a user needs besides the code.
 5. **Retraining check.** We retrained the models of both tables from the store alone, with the original
    configurations, seeds and step counts. Each Vernier-Prob arm started from the Vernier-Det retrained on the store, and
    the two arms again form a 32 + 32-member ensemble. Results are in [Retraining from the store](#retraining-from-the-store).
@@ -70,7 +66,7 @@ Each dataset's `provenance.json` gives the runs, the split definitions and the v
 8. **HRRR analysis removed (v1.1).** The evaluation splits of v1 also held the co-located HRRR analysis (`an_ref`,
    about 500 MB). It fed only the validator's analysis baseline metrics; no model reads it, and no table of the paper
    uses those metrics. v1.1 does not store it, nor its coordinate stub. The HRRR-analysis normalization statistics the
-   models use are part of the embedded statistics and are unchanged.
+   models use are part of this repository's statistics files and are unchanged.
 
 Each split's attribute `not_stored` lists the loader inputs that the store leaves out (`roughness`, `nlcd`, `an_ref`).
 The reader builds samples without them and turns off the evaluation features that would need them.
@@ -214,12 +210,14 @@ The paper's checkpoints, scored by this code on the v1.1 test splits: the same 5
 
 * The observations of the seven networks above are removed from the `stations` group of every split. Only the
   `stations_x`, `stations_mask`, `stations_sid`, `stations_yx` and `meta/n_stations` leaves change.
-* The `hash` and `hash_v0` arrays are removed from every split, together with the `hash_rule` attributes and the
-  sample-hash rule in the provenance.
+* The `hash` and `hash_v0` arrays are removed from every split, together with the `hash_rule` attributes.
 * The HRRR analysis is removed: the `an_ref` groups of the validation and test splits, their codec templates, and
   `meta/hrrr_analysis.zarr`.
 * Each split's attributes list what the store leaves out (`not_stored`).
-* The provenance and attributes record the change (`v1_1`, `masked_networks` and `masked_counts`).
+* The attributes record the change (`v1_1`, `masked_networks` and `masked_counts`).
+* Build records are removed (metadata revision of 2026-11-30): the embedded copies of the run configurations,
+  statistics and regions, the build reports, and the `provenance.json` files. The attributes no longer name files or
+  code of the machines the release was built on. No array changed, and nothing the loader reads was removed.
 
 ## Using the store
 
