@@ -75,3 +75,12 @@ def test_allowed_sets_are_the_dataclass_fields_plus_glue():
         assert k in allowed["prior"], k
     assert "gain" in allowed["prior.thermo"]
     assert {"solver", "pins_solver", "variant", "temperature_mode"} <= allowed["phys_head"]
+
+
+def test_unknown_top_level_fgn_keys_are_refused():
+    """A key the ensemble recipe does not have (here one that older configs carried) is an error, not ignored."""
+    from vernier.train import load_cfg
+
+    with pytest.raises(ValueError, match="pert"):
+        load_cfg(["+fgn.pert=backbone"], config_name="vernier_prob_weather")
+    load_cfg([], config_name="vernier_prob_weather")

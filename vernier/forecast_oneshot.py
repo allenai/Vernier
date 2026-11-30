@@ -79,15 +79,6 @@ def model_config_diffs(source: Any, current: Any, path: str = "") -> list[tuple[
 # Weights are unaffected by all three (the T-axis conv kernels are 1; the embedder is fresh).
 _TRANSFER_TOLERATED_KEYS = ("frame_embedder", "rope_temporal_anchor", "rope_static_temporal")
 
-# Transfer switches of the run configs whose transfers are not supported.
-_UNSUPPORTED_TRANSFER_FLAGS = (
-    "init_weights_allow_pixel_final_modulation",
-    "init_weights_attach_pixel_decoder",
-    "init_weights_allow_surface_source_swap",
-    "init_weights_allow_drop_pyramid",
-)
-
-
 def _tolerated_transfer_diff(diff: tuple) -> bool:
     key, src, cur = diff
     if key.split(".")[0] in _TRANSFER_TOLERATED_KEYS:
@@ -114,9 +105,6 @@ def load_oneshot_weights(model, ema, checkpoint: dict, cfg: DictConfig) -> None:
     if saved is None:
         raise ValueError("forecast one-shot init_weights requires the source checkpoint cfg for a safe transfer")
     source = OmegaConf.create(saved)
-    unsupported = [flag for flag in _UNSUPPORTED_TRANSFER_FLAGS if cfg.get(flag, False)]
-    if unsupported:
-        raise ValueError(f"{unsupported} are not supported")
 
     plain_source = str(source.model.get("_target_")) == "vernier.models.ms_encoder.MSEncoder"
     allow_plain = bool(cfg.get("init_weights_allow_plain_ms_encoder", False))

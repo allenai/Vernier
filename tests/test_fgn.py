@@ -53,7 +53,7 @@ def _model(noise="weather", *, zero_init_output=False, num_blocks=1, **fgn):
         **_graph(),
         num_blocks=num_blocks,
         zero_init_output=zero_init_output,
-        fgn={"rank": 3, "injection": "spatial_adaln", **NOISE[noise], **fgn},
+        fgn={"rank": 3, **NOISE[noise], **fgn},
     )
 
 
@@ -170,7 +170,7 @@ def test_non_fgn_ms_encoder_has_no_spatial_parameters_or_behavior():
 
 
 def test_unsupported_noise_settings_fail_loudly():
-    with pytest.raises(ValueError, match="fgn.injection"):
+    with pytest.raises(ValueError, match="injection"):
         _model(injection="addition")
     with pytest.raises(ValueError, match="mode"):
         _model(mode="some_future_mode")

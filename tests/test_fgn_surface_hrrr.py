@@ -11,7 +11,7 @@ from vernier.models.fgn import FGNMSEncoder
 def _model(source="hrrr", *, frames=1, hrrr_frames=None, input_dropout=None, **fgn_extra):
     """xt 8x8 (patch 2 -> 4x4 tokens); hrrr 2x2 cells of 4 px tile the same footprint (registered)."""
     hrrr_frames = frames if hrrr_frames is None else hrrr_frames
-    fgn = {"mode": "spatial", "rank": 3, "injection": "spatial_adaln", "surface_source": source, **fgn_extra}
+    fgn = {"mode": "spatial", "rank": 3, "surface_source": source, **fgn_extra}
     return FGNMSEncoder(
         inputs={
             "xt": InputConfig([2, frames, 8, 8], [1, 1, 1]),
@@ -113,13 +113,13 @@ def test_frames_pair_one_to_one_or_concatenate_for_a_single_primary_frame():
         ({"source": "static"}, "surface_source"),
         ({"source": None}, "surface_source"),
         ({"mode": "fgn"}, "surface_source"),
-        ({"pert": "both"}, "fgn.pert"),
-        ({"injection": "addition"}, "fgn.injection"),
-        ({"surface_norm": "rms"}, "fgn.surface_norm"),
-        ({"branch_depth": 1}, "fgn.branch_depth"),
-        ({"global_adaln_inputs": ["hrrr"]}, "fgn.global_adaln_inputs"),
-        ({"pyramid": {"enabled": True}}, "fgn.pyramid"),
-        ({"deterministic": True}, "fgn.deterministic"),
+        ({"pert": "both"}, "pert"),
+        ({"injection": "addition"}, "injection"),
+        ({"surface_norm": "rms"}, "surface_norm"),
+        ({"branch_depth": 1}, "branch_depth"),
+        ({"global_adaln_inputs": ["hrrr"]}, "global_adaln_inputs"),
+        ({"pyramid": {"enabled": True}}, "pyramid"),
+        ({"deterministic": True}, "deterministic"),
         ({"noise_enabled": "off"}, "fgn.noise_enabled"),
         ({"input_dropout": {"hrrr": 0.2}}, "input_dropout"),
     ],

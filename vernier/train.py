@@ -349,6 +349,16 @@ def load_cfg(overrides: list[str] | None = None, config_name: str = "train") -> 
     return cfg
 
 
+# Top-level ``fgn`` keys. Anything else raises, so a key this package does not have is not ignored.
+_FGN_KEYS = frozenset(
+    {
+        "enabled", "noise_enabled", "forecast_oneshot", "mode", "surface_source", "rank", "dropout",
+        "num_train_ensemble_members", "station_loss", "crps_mode", "derived_wind", "joint_wind",
+        "speed_dir_proper", "polar", "twcrps", "energy_normalization", "divcurl", "resid_corr_weight",
+    }
+)  # fmt: skip
+
+
 def _validate_fgn(cfg: DictConfig) -> None:
     """Validate the deliberately narrow, DiT-only FGN training recipe."""
     from vernier.models.member_dropout import DropoutConfig
@@ -358,23 +368,24 @@ def _validate_fgn(cfg: DictConfig) -> None:
     fgn = cfg.get("fgn")
     if not fgn or not bool(fgn.get("enabled", False)):
         return
+    if unknown := sorted(set(fgn) - _FGN_KEYS):
+        raise ValueError(f"fgn: unknown option(s) {unknown} (known: {sorted(_FGN_KEYS)})")
     target = str(OmegaConf.select(cfg, "model._target_", default=""))
     if not target.endswith("FGNMSEncoder"):
         raise ValueError("fgn.enabled requires model._target_=vernier.models.fgn.FGNMSEncoder; UNet is not supported")
     if str(cfg.get("objective", "")) != "regression" or not cfg.get("phys_head"):
         raise ValueError("FGN currently requires objective=regression with the physics_mean head")
-    deterministic = bool(fgn.get("deterministic", False))
     inject_noise = noise_enabled(fgn)
     dropout = DropoutConfig.parse(fgn.get("dropout"))
-    if not deterministic and not inject_noise and (dropout.p == 0 or dropout.train == "off"):
+    if not inject_noise and (dropout.p == 0 or dropout.train == "off"):
         raise ValueError("Probabilistic FGN needs noise_enabled=true or active training dropout")
     if dropout.p > 0 and float(OmegaConf.select(cfg, "model.attn_drop", default=0)) > 0:
         raise ValueError("Member dropout requires model.attn_drop=0 so all masks follow its policy")
     if inject_noise and int(fgn.get("rank", 0)) < 1:
         raise ValueError("fgn.rank must be positive")
-    if not deterministic and int(fgn.get("num_train_ensemble_members", 0)) < 2:
+    if int(fgn.get("num_train_ensemble_members", 0)) < 2:
         raise ValueError("fgn.num_train_ensemble_members must be >= 2 for fair ensemble scores")
-    if not deterministic and str(fgn.get("station_loss", "fair_crps")) not in ("fair_crps", "fair_energy"):
+    if str(fgn.get("station_loss", "fair_crps")) not in ("fair_crps", "fair_energy"):
         raise ValueError("fgn.station_loss must be either 'fair_crps' or 'fair_energy'")
     if str(fgn.get("energy_normalization", "sqrt_count")) not in ("sqrt_count", "none", "count"):
         raise ValueError("fgn.energy_normalization must be 'sqrt_count', 'none' or 'count'")
@@ -383,42 +394,12 @@ def _validate_fgn(cfg: DictConfig) -> None:
         raise ValueError("fgn.divcurl must be either 'member' or 'mean'")
     if not inject_noise:
         return  # No noise-specific modules or requirements in this architecture.
-    mode = str(fgn.get("mode", "spatial"))
-    if mode not in ("spatial", "fgn"):
-        raise ValueError("fgn.mode must be either 'spatial' or 'fgn'")
-    injection = str(fgn.get("injection", "addition"))
-    if injection not in ("addition", "spatial_adaln"):
-        raise ValueError("fgn.injection must be either 'addition' or 'spatial_adaln'")
-    perturbation = str(fgn.get("pert", "backbone"))
-    if perturbation not in ("backbone", "pix", "both"):
-        raise ValueError("fgn.pert must be 'backbone', 'pix', or 'both'")
-    if perturbation in ("pix", "both"):
-        if not OmegaConf.select(cfg, "model.pixel_decoder"):
-            raise ValueError(f"pert={perturbation} requires model.pixel_decoder")
-        if injection != "spatial_adaln":
-            raise ValueError(f"pert={perturbation} requires fgn.injection=spatial_adaln")
-        if perturbation == "pix" and fgn.get("global_adaln_inputs"):
-            raise ValueError("pert=pix requires empty fgn.global_adaln_inputs; the backbone must be unperturbed")
-    if injection == "spatial_adaln" and str(OmegaConf.select(cfg, "model.conditionals_attention")) != "joint":
-        raise ValueError("fgn.injection=spatial_adaln currently requires model.conditionals_attention=joint")
-    global_inputs = list(fgn.get("global_adaln_inputs") or [])
-    if global_inputs:
-        if injection != "spatial_adaln" or bool(OmegaConf.select(cfg, "model.noise_isolation", default=False)):
-            raise ValueError("fgn.global_adaln_inputs requires joint spatial_adaln without noise_isolation")
-        enabled = set((OmegaConf.select(cfg, "model.inputs") or {}).keys())
-        if len(global_inputs) != len(set(global_inputs)) or any(
-            name not in ("hrrr", "hrrr_cond") or name not in enabled for name in global_inputs
-        ):
-            raise ValueError("fgn.global_adaln_inputs must select distinct enabled hrrr/hrrr_cond inputs")
-    if mode == "spatial":
-        selected = list(fgn.get("surface_inputs") or [])
-        enabled = set((OmegaConf.select(cfg, "model.inputs") or {}).keys())
-        missing = [name for name in selected if name not in enabled]
-        if not selected or missing:
-            raise ValueError(
-                f"fgn.surface_inputs must be non-empty and model-visible in spatial mode; "
-                f"missing={missing}, enabled={sorted(enabled)}"
-            )
+    mode, surface_source = str(fgn.get("mode", "spatial")), fgn.get("surface_source")
+    if (mode, surface_source) not in (("spatial", "hrrr"), ("fgn", None)):
+        raise ValueError(
+            "fgn supports mode=spatial with surface_source=hrrr (weather-conditioned noise) or mode=fgn "
+            f"with surface_source=null (global noise), got mode={mode!r}, surface_source={surface_source!r}"
+        )
 
 
 def resolve_regression_loss(cfg) -> str:
@@ -5213,8 +5194,7 @@ def _wandb_run_tags(cfg: DictConfig) -> list[str]:
     """Add the FGN training stage to explicitly configured W&B tags."""
     tags = list(OmegaConf.select(cfg, "logger.tags", default=[]) or [])
     if OmegaConf.select(cfg, "fgn.enabled", default=False):
-        stage = "stage1" if OmegaConf.select(cfg, "fgn.deterministic", default=False) else "stage2"
-        tags.append(stage)
+        tags.append("stage2")
     return list(dict.fromkeys(tags))
 
 

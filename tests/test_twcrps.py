@@ -271,7 +271,6 @@ def _cfg(mode="joint_wind", **tw):
             "objective": "regression",
             "fgn": {
                 "enabled": True,
-                "deterministic": False,
                 "noise_enabled": True,
                 "crps_mode": mode,
                 "station_loss": "fair_crps",

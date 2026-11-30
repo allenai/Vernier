@@ -225,7 +225,6 @@ def test_ddp_pools_all_derived_counts_and_physics_head_reconstructs_once(monkeyp
     [
         ("fgn.crps_mode", "typo", "components, derived, joint_wind, speed_dir_proper or polar"),
         ("fgn.enabled", False, "probabilistic FGN"),
-        ("fgn.deterministic", True, "probabilistic FGN"),
         ("fgn.num_train_ensemble_members", 1, "K>=2"),
         ("fgn.station_loss", "fair_energy", "station_loss=fair_crps"),
         ("derived.enabled", True, "duplicate supervision"),

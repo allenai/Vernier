@@ -18,7 +18,7 @@ rotation of the physical token centres plus a 1-D rotation of the temporal token
 from __future__ import annotations
 
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Any, cast
@@ -51,24 +51,6 @@ from .member_dropout import DropoutConfig, MemberContext, MemberDropout
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def check_fixed_options(where: str, given: Mapping[str, Any], fixed: Mapping[str, tuple | None]) -> None:
-    """Validate options that have a single supported value.
-
-    The run configs (and the config stored next to every checkpoint) carry these keys, so they are
-    accepted and checked. ``fixed`` maps a key to its supported values, or to ``None`` for a key that
-    is accepted with any value and has no effect. Unknown keys and unsupported values raise."""
-    for key, value in given.items():
-        if key not in fixed:
-            raise ValueError(f"{where}: unknown option {key!r} (known: {sorted(fixed)})")
-        allowed = fixed[key]
-        if allowed is None:
-            continue
-        if isinstance(value, Sequence) and not isinstance(value, str):
-            value = list(value)
-        if not any(value == a for a in allowed):
-            raise ValueError(f"{where}.{key}={value!r} is not supported (supported: {list(allowed)})")
 
 
 def _token_parameter(x: Tensor) -> Tensor:
@@ -648,34 +630,6 @@ class MSEncoderBlock(nn.Module):
 # MSEncoder
 # ---------------------------------------------------------------------------
 
-# Model options with a single supported value (None: accepted, no effect); see check_fixed_options.
-_FIXED_MODEL_OPTIONS: dict[str, tuple | None] = {
-    "conditionals_attention": ("joint",),
-    "pos_embed_type": ("rope_phys2d_1d",),
-    "attention_type": ("joint_space_time",),
-    "qk_norm": (False,),
-    "qk_norm_type": (None,),
-    "fuse_terrain_aef": (False,),
-    "pixel_decoder": (None,),
-    "alibi_time_to_space": None,
-}
-
-# ``conv_decoder`` options of ``head: covariate`` with a single supported value. Together they
-# select the decoder :class:`CovariateDecoder` implements.
-_FIXED_COVARIATE_OPTIONS: dict[str, tuple | None] = {
-    "coarse": ("token",),
-    "smooth_px": (0,),
-    "prior_gain": (False,),
-    "static_bands": (1,),
-    "psi_prior_bands": (True,),
-    "psi_band_sigmas": ([],),
-    "psi_use_static": (False,),
-    "token_proj": (False,),
-    "token_context": (False,),
-    "phi_split": (True,),
-}
-
-
 class MSEncoder(nn.Module):
     """Multi-stream DiT: MMDiT-style joint attention over all streams with per-stream
     AdaLN-zero blocks, physical 2-D + temporal-index 1-D RoPE, a final-norm + output head
@@ -719,10 +673,8 @@ class MSEncoder(nn.Module):
         conv_decoder: Mapping[str, Any] | None = None,
         dropout: Mapping[str, Any] | None = None,
         input_dropout: Mapping[str, float] | None = None,
-        **fixed_options: Any,
     ) -> None:
         super().__init__()
-        check_fixed_options("model", fixed_options, _FIXED_MODEL_OPTIONS)
         # JiT/DiT FinalLayer "-Zero": zero-init the unpatchify heads so the model
         # output is exactly 0 at init (the optimal constant v-predictor for centered
         # targets). False -> heads keep their default init (non-zero init output);
@@ -882,7 +834,8 @@ class MSEncoder(nn.Module):
                 "head_init_std": float(cd.pop("head_init_std", 0.0) or 0.0),
                 "terms": tuple(cd.pop("terms", None) or ("c", "aphi", "bpsi")),
             }
-            check_fixed_options("model.conv_decoder", cd, _FIXED_COVARIATE_OPTIONS)
+            if cd:
+                raise ValueError(f"model.conv_decoder: unknown options {sorted(cd)}")
             skip_ch = sum(self.input_configs[name].channels for name in self.conv_skip_inputs)
             for out, sidx, unpatch in zip(self.output_defs, self._output_stream_indices, self.unpatchify_modules):
                 info = self.stream_infos[sidx]

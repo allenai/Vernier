@@ -35,7 +35,6 @@ def test_fm_packs_the_crps_members():
 
 def test_fgn_regression_is_the_exception():
     assert _val_sample_batch(_cfg("regression", fgn={"enabled": True})) == 40
-    assert _val_sample_batch(_cfg("regression", fgn={"enabled": True, "deterministic": True})) == 160
 
 
 def test_fm_rejects_a_non_divisible_batch():

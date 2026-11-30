@@ -41,7 +41,6 @@ def make_model(*, streams=("xt", "aef", "terrain")):
         fgn={
             "mode": "spatial",
             "surface_source": "hrrr",
-            "injection": "spatial_adaln",
             "rank": 3,
             "dropout": {"p": 0.1, "train": "shared", "eval": "independent", "streams": list(streams)},
         },

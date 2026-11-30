@@ -225,46 +225,27 @@ class TestFlags:
         assert _fwd_3stream(_make_3stream_diff_dims(use_rmsnorm=True)).shape == (B, 3, 8, 32, 32)
 
 
-class TestFixedOptions:
-    """Options with one supported value: the value the run configs carry is accepted, any other is refused."""
-
-    def test_config_values_are_accepted(self):
-        model = _make_2stream(
-            conditionals_attention="joint",
-            pos_embed_type="rope_phys2d_1d",
-            attention_type="joint_space_time",
-            qk_norm=False,
-            qk_norm_type=None,
-            fuse_terrain_aef=False,
-            pixel_decoder=None,
-            alibi_time_to_space=36.0,
-        )
-        assert _fwd_2stream(model).shape == (B, 2, 4, 8, 8)
+class TestUnknownOptions:
+    """The model has no option with a single allowed value: a key it does not know is an error."""
 
     @pytest.mark.parametrize(
         "option",
         [
-            {"conditionals_attention": "cross"},
-            {"pos_embed_type": "alibi_phys"},
-            {"pos_embed_type": "sincos"},
-            {"pos_embed_type": "rope_3d"},
-            {"attention_type": "divided_space_time"},
-            {"qk_norm": True},
-            {"qk_norm_type": "rms"},
-            {"fuse_terrain_aef": True},
-            {"pixel_decoder": {"embed_dim": 8}},
-            {"use_swiglu": True},
-            {"noise_isolation": True},
+            "conditionals_attention",
+            "pos_embed_type",
+            "attention_type",
+            "qk_norm",
+            "qk_norm_type",
+            "fuse_terrain_aef",
+            "pixel_decoder",
+            "alibi_time_to_space",
+            "use_swiglu",
+            "noise_isolation",
         ],
     )
-    def test_other_values_and_unknown_options_are_refused(self, option):
-        with pytest.raises(ValueError, match=next(iter(option))):
-            _make_2stream(**option)
-
-
-# ---------------------------------------------------------------------------
-# AdaLN-zero initialisation
-# ---------------------------------------------------------------------------
+    def test_unknown_options_are_refused(self, option):
+        with pytest.raises(TypeError, match=option):
+            _make_2stream(**{option: None})
 
 
 class TestAdaLNZeroInit:
@@ -708,7 +689,7 @@ class TestConvDecoderSkip:
             _make_2stream(conv_decoder={"skip_inputs": ["cond", "cond"]})
         with pytest.raises(ValueError, match="conv_decoder.head"):
             _make_2stream(conv_decoder={"head": "simple"})
-        with pytest.raises(ValueError, match="unknown option 'channels'"):
+        with pytest.raises(ValueError, match="unknown options .*channels"):
             _make_2stream(conv_decoder={"channels": [1]})
 
     def test_dynamic_skip_frames_nearest(self):
@@ -845,16 +826,6 @@ def _make_covariate(conv_decoder=None, **kw):
         "skip_mode": "film",
         "head": "covariate",
         "k": 4,
-        "coarse": "token",
-        "smooth_px": 0.0,
-        "prior_gain": False,
-        "static_bands": 1,
-        "psi_prior_bands": True,
-        "token_proj": False,
-        "token_context": False,
-        "phi_split": True,
-        "psi_use_static": False,
-        "psi_band_sigmas": [],
     }
     cd.update(conv_decoder or {})
     return MSEncoder(
@@ -918,7 +889,7 @@ class TestCovariateHead:
             {"ctx": {"c": ["xt"]}},
         ],
     )
-    def test_other_values_and_unknown_options_are_refused(self, option):
+    def test_unknown_options_are_refused(self, option):
         with pytest.raises(ValueError, match=next(iter(option))):
             _make_covariate(option)
 
