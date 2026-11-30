@@ -4,7 +4,7 @@ Three CONCEPTUAL rows, drawn so the boundaries are visible rather than implied:
 
     ROW 1  FIELDS   three conceptual columns, each up to three conceptual sub-rows
              col 1  INPUT SIDE       HRRR_fc            (proposal, arch B/C)
-             col 2  OUTPUT SIDE      HRRR_an   Stations  Generated
+             col 2  OUTPUT SIDE      Stations  Generated
              col 3  SIMULATION       WindNinja, when the sample has it
     ROW 2  RAPSD    one panel per variable, every dense field above overlaid
     ROW 3  AUX      terrain (and AEF when present)
@@ -258,7 +258,7 @@ def render_phys_sample(
     ``fields`` maps a panel name to ``(array, conceptual_column, sub_row)``, where the
     array is ``(C, H, W)`` in PHYSICAL m/s — or ``(array, mask)`` for the sparse station
     field, whose mask is ``(C, H, W)`` or ``(1, H, W)`` (broadcast across variables).
-    Absent panels — HRRR_an outside the validator, WindNinja without that child, the
+    Absent panels — WindNinja without that child, the
     proposal under ``simple_1pass`` or the solver-off control — are simply left out and
     the LAYOUT COLLAPSES around them: empty conceptual columns disappear and
     each column's sub-rows compact upward, so every run's figure shows exactly its own
@@ -597,10 +597,8 @@ def phys_sample_fields(
     station_mask,
     hrrr_fc,
     generated_phys=None,
-    hrrr_an=None,
     wn=None,
     forecast_physics=None,
-    analysis_physics=None,
     observation=None,
     observation_label: str = "ECOSTRESS",
     observation_channels=None,
@@ -609,25 +607,19 @@ def phys_sample_fields(
 ) -> dict:
     """Assemble :func:`render_phys_sample`'s ``fields`` from one physics-head prediction.
 
-    Placement follows the brief: HRRR_fc top-left, HRRR_an top-right, stations mid-right,
+    Placement follows the brief: HRRR_fc top-left, stations mid-right,
     WindNinja mid-simulation, and — for the variants that build one — the construction
     proposal bottom-left with the generated output bottom-right, so the proposal and what
     the network made of it sit side by side. ``forecast_physics`` (the solved
-    zero-residual FORECAST physics) sits on the INPUT side directly under HRRR_fc;
-    ``analysis_physics`` (the solved ANALYSIS physics — the struct_an reference) fills
-    SIMULATION row 3 directly under WindNinja. ``observation`` (the ECOSTRESS skin_t of this
-    sample in physical K — all-NaN without an overpass, which draws the "empty box") shares
-    WindNinja's SIMULATION / OBSERVATION row, restricted to ``observation_channels`` (the one
-    scalar it exists for: skin_t, or t2m in the LST-guidance recipe).
+    zero-residual FORECAST physics) sits on the INPUT side directly under HRRR_fc.
+    ``observation`` (the ECOSTRESS skin_t of this sample in physical K — all-NaN without an
+    overpass, which draws the "empty box") shares WindNinja's SIMULATION / OBSERVATION row,
+    restricted to ``observation_channels`` (the one scalar it exists for: skin_t, or t2m in
+    the LST-guidance recipe).
 
     ``cond_tag='an'`` (conditioner=hrrr_an): the ``hrrr_fc``/``forecast_physics`` slots
-    carry the ANALYSIS background and its solved physics — label them truthfully and
-    reject the fc-mode-only extras, so nothing forecast-flavoured appears in the figure."""
-    if cond_tag == "an" and (hrrr_an is not None or analysis_physics is not None):
-        raise ValueError(
-            "phys_sample_fields: under cond_tag='an' the background IS the analysis — "
-            "pass it as hrrr_fc/forecast_physics and leave hrrr_an/analysis_physics unset"
-        )
+    carry the ANALYSIS background and its solved physics — label them truthfully,
+    so nothing forecast-flavoured appears in the figure."""
     bg_lab = "HRRR_fc" if cond_tag == "fc" else "HRRR_an"
     bg_phys_lab = physics_label or ("Forecast physics" if cond_tag == "fc" else "Analysis physics")
     # The head recipes are T=1 (sizes.xt_size[1] == 1); render that frame. `u_*` are
@@ -640,8 +632,6 @@ def phys_sample_fields(
         "Stations": ((station_phys, station_mask), OUTPUT, 1),
         "Generated": (generated_phys, OUTPUT, 2),
     }
-    if hrrr_an is not None:
-        fields["HRRR_an"] = (hrrr_an, OUTPUT, 0)
     if wn is not None:
         fields["WindNinja"] = (wn, SIM, 1)
     if observation is not None:
@@ -652,9 +642,4 @@ def phys_sample_fields(
         # already uses, so no extra solve happens for this cell. INPUT side, directly
         # under the coarse background it derives from.
         fields[bg_phys_lab] = (forecast_physics, INPUT, 1)
-    if analysis_physics is not None:
-        # The solved ANALYSIS physics (HRRR_an -> construction -> pinned solve) — the
-        # struct_an reference field, SIMULATION column directly under WindNinja. This one
-        # DOES cost one extra (no-grad) solve per rendered sample.
-        fields["Analysis physics"] = (analysis_physics, SIM, 2)
     return fields

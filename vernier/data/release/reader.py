@@ -20,8 +20,8 @@ forecast fields and the station observations), and the static rasters (terrain, 
       path: /path/to/vernier-training_v1.zarr
       group: spatio_temporal   # or operational
 
-Nothing outside the release is opened. The stored HRRR-analysis reference of each validation / test record
-(``an_ref``) is not read.
+Nothing outside the release is opened. Release v1 also stored an HRRR-analysis reference with each validation /
+test record (``an_ref``); it is never opened, and release v1.1 does not ship it.
 """
 
 from __future__ import annotations

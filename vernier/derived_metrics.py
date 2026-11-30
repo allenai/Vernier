@@ -174,8 +174,6 @@ def derived_metric_sums(
     variables: list[str],
     *,
     background: torch.Tensor | None = None,
-    analysis: torch.Tensor | None = None,
-    analysis_mask: torch.Tensor | None = None,
     prior: torch.Tensor | None = None,
     wf_reference: bool = False,
     deterministic: bool = False,
@@ -309,17 +307,11 @@ def derived_metric_sums(
                             add(f"val_ens/{name}/crps_obs_ge{tag}", cp_obs.sum(), cp_obs.numel())
             add(f"val/{name}/phys/_rmse_se", se, count)
             moments(f"val/{name}/phys", p, ys, m)
-            for tag, ref, ref_mask in (
-                ("hrrr", background, None),
-                ("an_ref", analysis, analysis_mask),
-                ("prior", prior, None),
-            ):
+            for tag, ref in (("hrrr", background), ("prior", prior)):
                 if ref is None:
                     continue
                 r = derive(ref)
                 rm = m & torch.isfinite(r)
-                if ref_mask is not None:
-                    rm = rm & ref_mask.bool().expand_as(target)[:, indices].all(1, keepdim=True)
                 errors(f"val/{tag}/{name}", torch.where(rm, r, 0.0), torch.where(rm, y, 0.0), rm)
                 if tag == "hrrr":  # public physical-unit baseline (val_hrrr/<name>/phys/*), like the base vars
                     errors(f"val_hrrr/{name}/phys", torch.where(rm, r, 0.0), torch.where(rm, y, 0.0), rm)
@@ -327,7 +319,7 @@ def derived_metric_sums(
                     if not non_calm:  # HRRR's twAE on its finite cases of the same all-case cohort
                         threshold_weighted_sums(add, name, y[rm], thresholds.get(name), hrrr=r[rm])
                 # Baseline and prediction must use identical cases, including missing
-                # analysis frames; don't divide differently masked MSEs for skill.
+                # baseline cells; don't divide differently masked MSEs for skill.
                 sp, _, _, np_ = masked_error_sums(p, ys, rm)
                 sr, _, _, nr = masked_error_sums(torch.where(rm, r, 0.0), ys, rm)
                 add(f"val/{name}/_derived_pred_{tag}", sp, np_)
@@ -346,17 +338,6 @@ def derived_metric_sums(
                         se_m, _, _, n_m = masked_error_sums(masked, ys, rm)
                         add(f"val_ens_mean/{product}/_derived_pred_{tag}", se_m, n_m)
                         add(f"val_ens_mean/{product}/_derived_ref_{tag}", sr, nr)
-                if tag == "an_ref" and k_members > 1:
-                    se_r, _, _, n_r = masked_error_sums(torch.where(rm, r, 0.0), ys, rm)
-                    for product, _, masked in mean_products:
-                        se_m, _, _, n_m = masked_error_sums(masked, ys, rm)
-                        add(f"val_ens_mean/{product}/_mse_ao", se_m, n_m)
-                        add(f"val_ens_mean/{product}/_mse_an", se_r, n_r)
-                    # Skill of the delivered expected scalar (mean member speed).
-                    # Its analysis-valid cases may differ from plain ens_rmse's.
-                    se_e, _, _, n_e = masked_error_sums(expected, ys, rm)
-                    add(f"val_ens/{name}/_mse_ao", se_e, n_e)
-                    add(f"val_ens/{name}/_mse_an", se_r, n_r)
 
             if struct_bands:
                 for prefix, product, field in [

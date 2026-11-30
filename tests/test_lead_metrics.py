@@ -1,5 +1,5 @@
 """Lead-stratified val/test metrics (val_lead_time/* / test_lead_time/*): bucketing,
-per-bucket dual skill (fc|an) derivation in _combine_val_metrics, the compressed
+per-bucket skill_fc derivation in _combine_val_metrics, the compressed
 by-lead / vs-lead panels built from jsonl-style history rows (no surfaces), the
 wandb scalar filter, and the test-pass key remap."""
 
@@ -26,23 +26,20 @@ def test_lead_bucket_ids():
 
 
 def test_combine_derives_skill_and_drops_mse():
-    """Per-bucket DUAL skill: skill_fc = 1 - mse/mse_hrrr, skill_an = 1 - mse/mse_an_ref
-    (when the analysis baseline rode the batch); mse + both baselines then POP from the
-    payload (lead namespaces expose only mae/crps/skill_fc/skill_an)."""
+    """Per-bucket skill: skill_fc = 1 - mse/mse_hrrr; mse + the baseline then POP from the
+    payload (lead namespaces expose only mae/crps/skill_fc)."""
     lab = _LEAD_LABELS[0]
     sums = {
         f"val_lead_time/t2m/mse/{lab}": 10.0,
         f"val_lead_time/hrrr/t2m/mse/{lab}": 40.0,
-        f"val_lead_time/an_ref/t2m/mse/{lab}": 20.0,
         f"val_lead_time/t2m/phys/mae/{lab}": 6.0,
     }
     counts = {k: 10.0 for k in sums}
     out = _combine_val_metrics({}, 0.0, {"sums": sums, "counts": counts, "img": {}, "img_n": 0}, 0, False)
     assert abs(out[f"val_lead_time/t2m/skill_fc/{lab}"] - 0.75) < 1e-9  # 1 - 1.0/4.0
-    assert abs(out[f"val_lead_time/t2m/skill_an/{lab}"] - 0.5) < 1e-9  # 1 - 1.0/2.0
     assert abs(out[f"val_lead_time/t2m/phys/mae/{lab}"] - 0.6) < 1e-9
     assert out[f"val_lead_time/t2m/count/{lab}"] == 10.0  # station-hours per bucket (paper Figure 3a histogram)
-    assert not any("/mse/" in k or "/hrrr/" in k or "/an_ref/" in k for k in out if k.startswith("val_lead"))
+    assert not any("/mse/" in k or "/hrrr/" in k for k in out if k.startswith("val_lead"))
 
 
 def _rows():
@@ -74,11 +71,10 @@ def _rows():
 
 
 def test_lead_step_lines_compressed():
-    """One chart per (var, metric) with a line per lead bucket; the two skills share ONE
-    skill_by_lead chart under val_lead_time/ — fc DASHED, an SOLID (plain `skill` -> fc)."""
+    """One chart per (var, metric) with a line per lead bucket; the skill vs the forecast
+    baseline is the DASHED skill_by_lead chart under val_lead_time/ (plain `skill` -> fc)."""
     lab0 = _LEAD_LABELS[0]
     rows = _rows()
-    rows[2][f"val_lead_time_t2m_skill_an_{lab0}"] = 0.2  # an skill at step 400 (surviving row)
     figs = dict(lead_step_lines(rows))
     assert set(figs) == {"val_lead_time/t2m/phys/mae_by_lead", "val_lead_time/t2m/skill_by_lead"}
     mae = figs["val_lead_time/t2m/phys/mae_by_lead"]
@@ -87,10 +83,9 @@ def test_lead_step_lines_compressed():
     assert mae.data[0].name == f"{_LEAD_LABELS[0]}" and mae.data[1].name == f"{_LEAD_LABELS[5]}"
     sk = figs["val_lead_time/t2m/skill_by_lead"]
     names = {tr.name: tr for tr in sk.data}
-    assert set(names) == {f"{lab0} fc", f"{lab0} an"}  # combined panel, both baselines
-    assert names[f"{lab0} fc"].line.dash == "dash" and names[f"{lab0} an"].line.dash == "solid"
+    assert set(names) == {f"{lab0} fc"}
+    assert names[f"{lab0} fc"].line.dash == "dash"
     assert list(names[f"{lab0} fc"].y) == [0.1, 0.35]  # plain `skill` rows canonicalized to fc
-    assert list(names[f"{lab0} an"].y) == [0.2]
 
 
 def test_lead_series_crps_moved_to_ens_lead_time():
@@ -132,27 +127,24 @@ def test_lead_profile_lines_test_pass():
 def test_is_lead_bucket_key():
     assert is_lead_bucket_key("val_lead_time/t2m/mae/L01-06")
     assert is_lead_bucket_key("test_lead_time/td/skill/L37-48")
-    assert is_lead_bucket_key("val_lead_time/v10/skill_an/L07-12")
+    assert is_lead_bucket_key("val_lead_time/v10/skill_fc/L07-12")
     assert is_lead_bucket_key("val_lead_time/t2m/phys/mae/L01-06")
     assert not is_lead_bucket_key("val_lead_time/t2m/mae_by_lead")  # figures pass through
     assert not is_lead_bucket_key("val/t2m/mae")
 
 
-def test_combine_dual_skill_an_fc():
-    """With the analysis baseline present (an_ref sums), per-var skill splits into
-    skill/fc (vs the lead-L forecast) + skill/an (vs the analysis at valid time); the
-    plain per-var skill is replaced and the raw an_ref keys are consumed."""
+def test_combine_per_var_skill_fc():
+    """Per-var skill is skill/fc (vs the lead-L forecast); there is no plain per-var skill
+    and the raw baseline keys are consumed."""
     sums = {
         "val/t2m/mse": 10.0,
         "val/hrrr/t2m/mse": 40.0,  # forecast baseline: skill/fc = 1 - 10/40 = 0.75
-        "val/an_ref/t2m/mse": 20.0,  # analysis baseline: skill/an = 1 - 10/20 = 0.5
     }
     counts = {k: 10.0 for k in sums}
     out = _combine_val_metrics({}, 0.0, {"sums": sums, "counts": counts, "img": {}, "img_n": 0}, 0, False)
     assert abs(out["val/t2m/skill/fc"] - 0.75) < 1e-9
-    assert abs(out["val/t2m/skill/an"] - 0.5) < 1e-9
-    assert "val/t2m/skill" not in out  # skill is always baseline-explicit: /fc and /an
-    assert not any(k.startswith("val/an_ref/") for k in out)  # baseline keys consumed
+    assert "val/t2m/skill" not in out  # skill is always baseline-explicit
+    assert not any(k.startswith("val/hrrr/") for k in out)  # baseline keys consumed
 
 
 def test_as_test_key_remaps_lead_time():
