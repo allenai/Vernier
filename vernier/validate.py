@@ -63,6 +63,7 @@ from vernier.ddp import (
     EMA,
     VAL_SET_VERSION,
     checkpoint_best_score,
+    run_or_exit,
     ddp_cleanup,
     ddp_setup,
     is_main,
@@ -1363,7 +1364,7 @@ def main() -> None:
         raise SystemExit(_USAGE)
     run_dir = Path(argv[0]).resolve()
     cfg = _load_cfg(run_dir, list(argv[1:]))
-    run(run_dir, cfg)
+    run_or_exit(run, run_dir, cfg)
 
 
 if __name__ == "__main__":

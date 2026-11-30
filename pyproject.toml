@@ -3,7 +3,7 @@ name = "vernier"
 version = "0.1.0"
 description = "Vernier: learning to resolve subkilometer surface weather from observations"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "torch==2.11.0",
     "torchvision==0.26.0",

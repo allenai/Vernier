@@ -15,7 +15,7 @@ observations. Vernier-Det gives one field; Vernier-Prob gives an ensemble.
 uv sync            # or: pip install -e .
 ```
 
-Python 3.10 or newer. On Linux this installs the PyTorch CUDA 12.8 wheels.
+Python 3.11 or newer. On Linux this installs the PyTorch CUDA 12.8 wheels.
 
 ## Data
 
