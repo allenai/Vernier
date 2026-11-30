@@ -58,6 +58,17 @@ Score a checkpoint of a finished run on the validation set:
 python -m vernier.validate runs/<run> val.rescore=final.pt val.n_samples=50000
 ```
 
+### Checkpoints saved before this release
+
+A checkpoint written by the code the paper was run with stores a config under the old names. Convert it once,
+naming the config it corresponds to; the weights are copied unchanged:
+
+```bash
+python -m vernier.convert_checkpoint old/final.pt runs/vernier_det/final.pt vernier_det
+```
+
+The folder of the new file is then a run folder for `vernier.validate`, and the file is a valid `init_weights`.
+
 ## Tests
 
 ```bash
