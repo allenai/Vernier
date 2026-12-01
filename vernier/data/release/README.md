@@ -7,7 +7,9 @@ the station catalog, or the HRRR, station and surface archives.
 
 Release v1.1 is v1 with the observations of seven non-permissively licensed station networks removed, without the HRRR
 analysis, and without per-sample hashes. [Station networks removed](#v11-station-networks-removed-for-licensing) describes the change and
-[Station-hours removed](#station-hours-removed) lists its cost per split.
+[Station-hours removed](#station-hours-removed) lists its cost per split. Its station observations are NOAA MADIS and NOAA
+ISD values; [Station sources](#station-sources-noaa-madis-and-noaa-isd) describes the check against NOAA's archive and
+the 36 wind values it removed.
 
 ## Contents
 
@@ -68,6 +70,10 @@ are part of this repository (`configs/` and `vernier/data/`), not of the store.
    uses those metrics. v1.1 does not store it, nor its coordinate stub. The HRRR-analysis normalization statistics the
    models use are part of this repository's statistics files and are unchanged.
 
+9. **Check against NOAA (v1.1, 2026-12-01).** Every value of the ISD stations was compared with NOAA's public ISD
+   archive, and the 36 wind values that were not NOAA's were removed
+   ([below](#station-sources-noaa-madis-and-noaa-isd)).
+
 Each split's attribute `not_stored` lists the loader inputs that the store leaves out (`roughness`, `nlcd`, `an_ref`).
 The reader builds samples without them and turns off the evaluation features that would need them.
 
@@ -103,6 +109,7 @@ the spread–skill ratio (SSR) and member R_pair of the 64-member ensemble. ws i
 * The v1 rows were trained before the network removal. The v1.1 rows were trained on v1.1 with this repository's
   code, as the paper's runs were (Vernier-Det, then each Vernier-Prob arm started from it), and scored on the v1.1
   test splits. Vernier-Det with the spectral loss was not retrained on v1.1.
+* The v1.1 rows were trained before the 36 wind values were removed on 2026-12-01. The test splits hold none of them.
 
 ## v1.1: station networks removed for licensing
 
@@ -211,6 +218,32 @@ The paper's checkpoints, scored by this code on the v1.1 test splits: the same 5
   retrained on v1.1 give every number of both tables to the printed precision: the values differ by less than 0.01%.
 * [docs/running.md](../../../docs/running.md#the-papers-tables) gives the commands.
 
+## Station sources: NOAA MADIS and NOAA ISD
+
+The station observations come from two NOAA sources: MADIS (METAR, mesonet, Climate Reference Network and maritime
+stations) and the Integrated Surface Database (ISD). The ISD stations were read through HadISD v3.4.3.2025f, which
+keeps one ISD report per hour and drops the values that fail its quality control. 114 ISD stations appear in the store,
+with 0.1% of its station cells, all in the training and validation splits.
+
+We compared every value of these stations in the store with NOAA's public ISD archive (`noaa-global-hourly-pds`). A
+value matches when an ISD report within 30 minutes of the hour carries the identical value: 0.1 °C for temperature and
+dew point, and 0.1 m/s and 1° for wind (a calm report matches whatever its direction code).
+
+| Variable | Values in the store | Identical to the NOAA ISD record | Not NOAA's |
+|---|---:|---:|---:|
+| Temperature | 211,349 | 211,349 | 0 |
+| Dew point | 200,729 | 200,729 | 0 |
+| Wind (u and v) | 205,918 | 205,882 | 36 |
+
+* **The 36 were HadISD values.** HadISD held a wind of 0 m/s where the NOAA report has no wind speed. They were in
+  five stations in northern Mexico (`761220-99999` 28, `762250-99999` 4, `763820-99999` 2, `763930-99999` 1 and
+  `764050-99999` 1), in the two training splits: 17 spatio-temporal and 19 operational.
+* **They were removed on 2026-12-01.** The u and v of those 36 station cells are no longer valid. Their temperature
+  and dew point match NOAA and are kept, so no station-hour count changes.
+* **What remains is NOAA's.** After the removal every value of the ISD stations is identical to the NOAA ISD record.
+  The station data are therefore NOAA-compliant in this sense: each value is a NOAA MADIS or NOAA ISD observation, and
+  no HadISD data remain in the store.
+
 ## Changes from v1
 
 * The observations of the seven networks above are removed from the `stations` group of every split. Only the
@@ -220,6 +253,10 @@ The paper's checkpoints, scored by this code on the v1.1 test splits: the same 5
   `meta/hrrr_analysis.zarr`.
 * Each split's attributes list what the store leaves out (`not_stored`).
 * The attributes record the change (`v1_1`, `masked_networks` and `masked_counts`).
+* 36 wind values that were HadISD's and not NOAA's are removed (data revision of 2026-12-01,
+  [above](#station-sources-noaa-madis-and-noaa-isd)). Their validity flags are set to false in the `stations_mask`
+  leaf of the two training splits (33 chunk files), and the splits' attribute `removed_values` records it. The values
+  themselves were zeros, which the store does not hold.
 * Build records are removed (metadata revision of 2026-11-30): the embedded copies of the run configurations,
   statistics and regions, the build reports, and the `provenance.json` files. The attributes no longer name files or
   code of the machines the release was built on. No array changed, and nothing the loader reads was removed.
