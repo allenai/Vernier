@@ -207,6 +207,8 @@ The paper's checkpoints, scored by this code on the v1.1 test splits: the same 5
   split.
 * Vernier-Det's biases and the ensemble-mean MAE agree in the same way: all are equal to the printed precision, except
   the ensemble-mean T MAE of Table 2 (1.175 against 1.176).
+* The rows above were scored on 8 H100 GPUs. Scored again on 8 A100 GPUs, the paper's checkpoints and the models
+  retrained on v1.1 give every number of both tables to the printed precision: the values differ by less than 0.01%.
 * [docs/running.md](../../../docs/running.md#the-papers-tables) gives the commands.
 
 ## Changes from v1

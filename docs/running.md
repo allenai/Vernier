@@ -7,7 +7,8 @@ or network file system, and nothing else: no job scheduler is assumed.
 H100 80 GB GPUs, with Python 3.12 and the environment below. The H100 check started from a fresh copy of the
 repository in a clean shell on a machine whose own Python was 3.10: `uv sync`, then the commands of this page
 (Vernier-Det and Vernier-Prob for 100 steps on 2 GPUs, rescoring both, a run stopped with `SIGTERM` and resumed, one
-GPU, and fp32). GPUs with less than 80 GB have not been run.
+GPU, and fp32). The paper's tables were scored on 8 H100 and on 8 A100 GPUs, with the same numbers to the printed
+precision. GPUs with less than 80 GB have not been run.
 
 ## Environment
 
@@ -164,7 +165,8 @@ torchrun --standalone --nproc_per_node=8 -m vernier.validate <prob run A> val.re
 - **Splits.** The run's dataset decides the table: `spatio_temporal` is the main results table, `operational` the
   operational one.
 - **Batch size.** `val.batch_size` must be a multiple of the member count.
-- **Time.** On 8 GPUs an ensemble takes about 40 minutes and a Vernier-Det rescore a few minutes.
+- **Time.** On 8 H100 GPUs an ensemble takes about 40 minutes and a Vernier-Det rescore 4 minutes; on 8 A100 GPUs,
+  about 65 and 7 minutes.
 - **Result.** `<run>/rescore_test.json`. Its keys keep the `val` prefix on every split:
 
 | Column | Key in the result file |
