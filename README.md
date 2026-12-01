@@ -121,3 +121,7 @@ python -m vernier.searchlight /models/vernier-prob-hrrr-ops --region region.geoj
 ```bash
 pytest
 ```
+
+## License
+
+The code, model weights and training data are released under the [OlmoEarth Artifact License](LICENSE).
