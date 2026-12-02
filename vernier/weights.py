@@ -44,7 +44,7 @@ class Released:
 RELEASED: dict[str, Released] = {
     r.name: r
     for r in (
-        # Trained on all CONUS stations (the operational models). Vernier-Prob's 64-member ensemble is the two
+        # Trained on all stations in the HRRR domain (the operational models). Vernier-Prob's 64-member ensemble is the two
         # Vernier-Prob checkpoints together, 32 members each.
         Released(
             "vernier-det-ops",

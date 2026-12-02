@@ -16,7 +16,7 @@ analysis, and without per-sample hashes. [Station networks removed](#v11-station
 | `spatio_temporal` (paper Table 1) | `train` | 11,200,000 | The training stream of Vernier-Prob: 10,000 steps of 1,120 draws, seed 42, training cells, 2017–2025. Vernier-Det (4,000 steps of 2,240) trained on the first 8,960,000. |
 | | `val` | 50,000 | The fixed validation draws of the ablation table (seed 1234), validation cells, 2017–2025. The first 5,000 are the validation set monitored during training. |
 | | `test` | 50,000 | The spatio-temporal holdout of Table 1: test cells, January–September 2026. |
-| `operational` (paper Table 2) | `train` | 11,200,000 | The same stream over all CONUS stations, 2017–2025. |
+| `operational` (paper Table 2) | `train` | 11,200,000 | The same stream over all stations in the HRRR domain, 2017–2025. |
 | | `val` | 5,000 | The monitoring set used during training (2024, overlaps training). |
 | | `test` | 50,000 | The HRRR-domain test of Table 2: the fixed 2026 tiles, January–September 2026. |
 

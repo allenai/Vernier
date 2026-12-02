@@ -2,8 +2,9 @@
 
 Learning to resolve subkilometer surface weather from observations.
 
-Vernier corrects HRRR forecasts of 10 m wind, 2 m temperature and dew point to a 100 m grid, trained on weather-station
-observations. Vernier-Det gives one field; Vernier-Prob gives an ensemble.
+Vernier corrects HRRR forecasts of 10 m wind, 2 m temperature and dew point to a 100 m grid over the HRRR domain (the
+continental US and adjacent parts of Canada and Mexico), trained on weather-station observations. Vernier-Det gives one
+field; Vernier-Prob gives an ensemble.
 
 This repository trains and evaluates the models of the paper from one released dataset: Vernier-Det, Vernier-Prob, the
 ablation rows and the trained baselines (U-Net, CorrDiff). Searchlight then forecasts a whole region with a trained
@@ -76,9 +77,9 @@ The released models are on Hugging Face at [allenai/vernier](https://huggingface
 hf download allenai/vernier --local-dir /models     # pip install huggingface_hub, for the hf command
 ```
 
-They are trained on all CONUS stations (the `operational` dataset), one folder per checkpoint:
-`final.pt` (the weights, the EMA weights and the run config) and `cfg.yaml` (the same config, readable). They load
-as they are; no conversion is needed.
+They are trained on all stations in the HRRR domain (the `operational` dataset), one folder per checkpoint:
+`final.pt` (the weights, the EMA weights and the run config) and `cfg.yaml` (the same config, readable). They load as
+they are; no conversion is needed.
 
 | Name | Model | Config |
 |---|---|---|
@@ -116,7 +117,7 @@ torchrun --standalone --nproc_per_node=8 -m vernier.train vernier_prob_weather r
 |---|---|
 | `vernier_det` | Vernier-Det with the spectral loss (`ablations/det_no_spectral` is the model without it) |
 | `vernier_prob_weather`, `vernier_prob_global` | Vernier-Prob with weather-conditioned or global noise, started from a Vernier-Det run |
-| `*_operational` | the same three models trained on all CONUS stations |
+| `*_operational` | the same three models trained on all stations in the HRRR domain |
 | `ablations/*`, `baselines/*` | one config per row of the ablation table and per trained baseline: [docs/ablations.md](docs/ablations.md) |
 
 Any config value can be changed on the command line as `key=value`. Metrics are printed and written to the run folder.

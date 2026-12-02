@@ -15,7 +15,7 @@ One Zarr v2 store of 525 GB (489 GiB) in about 246,000 files, with two datasets:
 | `spatio_temporal` | `train` | 11,200,000 | checkerboard train cells, 2017–2025. Vernier-Prob reads all of it, Vernier-Det the first 8,960,000 |
 | | `val` | 50,000 | validation cells, 2017–2025: the set of the ablation table. Validation during training reads the first 5,000 |
 | | `test` | 50,000 | test cells, January–September 2026: the main results table |
-| `operational` | `train` | 11,200,000 | all CONUS cells, 2017–2025 |
+| `operational` | `train` | 11,200,000 | all cells of the HRRR domain, 2017–2025 |
 | | `val` | 5,000 | 2024, in-sample: used only during training |
 | | `test` | 50,000 | January–September 2026: the operational results table, HRRR domain |
 
