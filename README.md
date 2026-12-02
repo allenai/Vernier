@@ -81,6 +81,9 @@ They are trained on all stations in the HRRR domain (the `operational` dataset),
 `final.pt` (the weights, the EMA weights and the run config) and `cfg.yaml` (the same config, readable). They load as
 they are; no conversion is needed.
 
+Vernier-Det is deterministic: it gives one forecast. Vernier-Prob is probabilistic: it gives an ensemble of
+forecasts, and is fine-tuned from Vernier-Det.
+
 | Name | Model | Config |
 |---|---|---|
 | `vernier-det-ops` | Vernier-Det | `vernier_det_operational` |
