@@ -84,8 +84,8 @@ they are; no conversion is needed.
 | Name | Model | Config |
 |---|---|---|
 | `vernier-det-ops` | Vernier-Det | `vernier_det_operational` |
-| `vernier-prob-hrrr-ops` | Vernier-Prob, weather-conditioned noise | `vernier_prob_weather_operational` |
-| `vernier-prob-global-ops` | Vernier-Prob, global noise | `vernier_prob_global_operational` |
+| `vernier-prob-hrrr-ops` | Vernier-Prob, weather-conditioned noise injection | `vernier_prob_weather_operational` |
+| `vernier-prob-global-ops` | Vernier-Prob, global noise injection | `vernier_prob_global_operational` |
 
 Vernier-Prob's 64-member ensemble is the two Vernier-Prob checkpoints together, 32 members each.
 
@@ -116,7 +116,7 @@ torchrun --standalone --nproc_per_node=8 -m vernier.train vernier_prob_weather r
 | Config | Model |
 |---|---|
 | `vernier_det` | Vernier-Det with the spectral loss (`ablations/det_no_spectral` is the model without it) |
-| `vernier_prob_weather`, `vernier_prob_global` | Vernier-Prob with weather-conditioned or global noise, started from a Vernier-Det run |
+| `vernier_prob_weather`, `vernier_prob_global` | Vernier-Prob with weather-conditioned or global noise injection, started from a Vernier-Det run |
 | `*_operational` | the same three models trained on all stations in the HRRR domain |
 | `ablations/*`, `baselines/*` | one config per row of the ablation table and per trained baseline: [docs/ablations.md](docs/ablations.md) |
 

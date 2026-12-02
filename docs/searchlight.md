@@ -148,7 +148,7 @@ domain take about 1 GB, and the size grows with the area.
 ## Two checkpoints as one ensemble
 
 Give several checkpoints to pool their members into one ensemble. The paper's operational forecast uses two
-Vernier-Prob models, one with weather-conditioned noise and one with global noise, with 32 members each:
+Vernier-Prob models, one with weather-conditioned noise injection and one with global noise injection, with 32 members each:
 
 ```bash
 python -m vernier.searchlight /models/vernier-prob-hrrr-ops /models/vernier-prob-global-ops \

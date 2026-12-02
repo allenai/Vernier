@@ -57,7 +57,7 @@ RELEASED: dict[str, Released] = {
         ),
         Released(
             "vernier-prob-hrrr-ops",
-            "Vernier-Prob, weather-conditioned noise",
+            "Vernier-Prob, weather-conditioned noise injection",
             "operational",
             "vernier_prob_weather_operational",
             10000,
@@ -66,7 +66,7 @@ RELEASED: dict[str, Released] = {
         ),
         Released(
             "vernier-prob-global-ops",
-            "Vernier-Prob, global noise",
+            "Vernier-Prob, global noise injection",
             "operational",
             "vernier_prob_global_operational",
             10000,
