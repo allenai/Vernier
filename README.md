@@ -64,6 +64,38 @@ The command checks every file against the store's manifest and reads a few sampl
 [docs/data.md](docs/data.md) covers partial downloads, checks and reading the store as a dataset;
 [vernier/data/release/README.md](vernier/data/release/README.md) describes what the store holds and how it was made.
 
+## Model weights
+
+> **Download: coming soon.** The checkpoints will be published on Hugging Face; the address will be added here.
+
+The released models are trained on all CONUS stations (the `operational` dataset), one folder per checkpoint:
+`final.pt` (the weights, the EMA weights and the run config) and `cfg.yaml` (the same config, readable). They load
+as they are; no conversion is needed.
+
+| Name | Model | Config |
+|---|---|---|
+| `vernier-det-ops` | Vernier-Det | `vernier_det_operational` |
+| `vernier-prob-hrrr-ops` | Vernier-Prob, weather-conditioned noise | `vernier_prob_weather_operational` |
+| `vernier-prob-global-ops` | Vernier-Prob, global noise | `vernier_prob_global_operational` |
+
+Vernier-Prob's 64-member ensemble is the two Vernier-Prob checkpoints together, 32 members each.
+
+Check that downloaded checkpoints are complete and load:
+
+```bash
+python -m vernier.weights check /models          # SHA-256 of each final.pt, then a strict load of every tensor
+```
+
+Use a checkpoint folder wherever a run folder or checkpoint is expected: `vernier.validate`, `vernier.searchlight`
+(give both Vernier-Prob folders for the full ensemble), or `init_weights=/models/vernier-det-ops/final.pt` to start
+Vernier-Prob training. In Python:
+
+```python
+from vernier.weights import load
+
+predictor = load("/models/vernier-det-ops", device="cuda")   # model, physics prior and config, EMA weights
+```
+
 ## Train
 
 ```bash
@@ -109,7 +141,7 @@ HRRR forecast itself and reads terrain and embedding from the data release:
 
 ```bash
 pip install 'vernier[hrrr]'      # once: the GRIB decoder for the HRRR download
-python -m vernier.searchlight /models/vernier-prob-hrrr-ops --region region.geojson \
+python -m vernier.searchlight /models/vernier-prob-hrrr-ops /models/vernier-prob-global-ops --region region.geojson \
     --init 2025-01-07T00 --valid 2025-01-07T15 --members 32 --out /scratch/forecast
 ```
 
