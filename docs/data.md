@@ -39,7 +39,8 @@ Most of the size is the static rasters, which every split reads:
 
 Per sample the store keeps the sampling trace (station, time, forecast initialisation and lead) and the raw reads the
 loader made for it: the HRRR forecast fields and the station observations. Reading a sample replays them through the
-loader's transforms, so it gives exactly the tensors the paper's models saw.
+loader's transforms, so it gives exactly the tensors the paper's models saw. The station observations are NOAA MADIS
+and NOAA ISD values; 36 wind values that were not NOAA's were removed on 2026-12-01 (see the README above).
 
 Not in the store: roughness and land cover (no released model reads them), earlier HRRR frames (so the T = 3 ablation
 row cannot be trained from it), the AlphaEarth embedding, and the Pacific Northwest test of the operational table.
