@@ -56,7 +56,7 @@ Without it the command stops and says so.
 
 ```bash
 python -m vernier.searchlight /models/vernier-prob-hrrr-ops \
-    --data /data/vernier-training_v1.zarr --region topanga.geojson \
+    --data /data/vernier-training_v1.1.zarr --region topanga.geojson \
     --init 2025-01-07T00 --valid 2025-01-07T15 --members 32 \
     --out /scratch/topanga
 ```

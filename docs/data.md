@@ -47,7 +47,7 @@ row cannot be trained from it), the AlphaEarth embedding, and the Pacific Northw
 ## Download
 
 ```bash
-python -m vernier.data.release.download /data/vernier-training_v1.1.zarr --url <address of the hosted store>
+python -m vernier.data.release.download /data/vernier-training_v1.1.zarr --url https://huggingface.co/datasets/allenai/vernier-training/resolve/main
 ```
 
 `--group spatio_temporal` fetches one dataset, and `--group spatio_temporal --split test` one split of it, each with
@@ -55,7 +55,8 @@ the static rasters and the metadata it needs (so no download is smaller than 394
 checked against the manifest as it arrives. An interrupted download resumes: files already present with the right size
 are kept. At the end the command reads 64 samples back through the loader.
 
-For a store on Hugging Face the address is `https://huggingface.co/datasets/<organisation>/<name>/resolve/main`.
+The release is hosted at [allenai/vernier-training](https://huggingface.co/datasets/allenai/vernier-training); for another copy on Hugging Face the address is
+`https://huggingface.co/datasets/<organisation>/<name>/resolve/main`.
 
 Then point the code at the store:
 

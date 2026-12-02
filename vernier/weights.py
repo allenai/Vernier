@@ -14,7 +14,7 @@ In Python::
     from vernier.weights import load
     predictor = load("vernier-det-ops", root="/models", device="cuda")   # or load("/models/vernier-det-ops")
 
-The weights are not published yet: :data:`WEIGHTS_URL` is a placeholder until they are.
+Download them with ``hf download allenai/vernier --local-dir /models`` (:data:`WEIGHTS_URL`).
 """
 
 from __future__ import annotations
@@ -26,8 +26,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-# Where the released checkpoints will be downloaded from. Not published yet.
-WEIGHTS_URL: str | None = None
+# Where the released checkpoints are downloaded from (hf download allenai/vernier --local-dir DIR).
+WEIGHTS_URL: str | None = "https://huggingface.co/allenai/vernier"
 
 
 @dataclass(frozen=True)

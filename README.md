@@ -15,6 +15,9 @@ model.
 uv sync            # or: pip install -e .
 ```
 
+Linux with NVIDIA GPUs is the tested platform. On macOS, `uv sync` needs GDAL first (`brew install gdal`), because
+`rasterio` has no prebuilt package there.
+
 `uv sync` uses Python 3.12 and fetches it when the machine has none. On Linux it installs the PyTorch CUDA 12.8 wheels.
 
 ## Settings
@@ -53,11 +56,12 @@ The commands below assume `VERNIER_RELEASE` and `VERNIER_RUNS` are set.
 
 ## Data
 
-Everything is read from one store, `vernier-training_v1.1.zarr` (about 525 GB): the samples the models were trained,
+Everything is read from one store, `vernier-training_v1.1.zarr` (about 525 GB), hosted on Hugging Face at
+[allenai/vernier-training](https://huggingface.co/datasets/allenai/vernier-training): the samples the models were trained,
 validated and tested on. Download it, or one dataset or split of it:
 
 ```bash
-python -m vernier.data.release.download $VERNIER_RELEASE --url <address of the hosted store>
+python -m vernier.data.release.download $VERNIER_RELEASE --url https://huggingface.co/datasets/allenai/vernier-training/resolve/main
 ```
 
 The command checks every file against the store's manifest and reads a few samples back.
@@ -66,9 +70,13 @@ The command checks every file against the store's manifest and reads a few sampl
 
 ## Model weights
 
-> **Download: coming soon.** The checkpoints will be published on Hugging Face; the address will be added here.
+The released models are on Hugging Face at [allenai/vernier](https://huggingface.co/allenai/vernier). Download them with
 
-The released models are trained on all CONUS stations (the `operational` dataset), one folder per checkpoint:
+```bash
+hf download allenai/vernier --local-dir /models     # pip install huggingface_hub, for the hf command
+```
+
+They are trained on all CONUS stations (the `operational` dataset), one folder per checkpoint:
 `final.pt` (the weights, the EMA weights and the run config) and `cfg.yaml` (the same config, readable). They load
 as they are; no conversion is needed.
 
