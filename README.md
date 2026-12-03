@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/Vernier-logo.png" alt="Vernier Logo" width="400"/>
+  <img src="assets/Vernier-logo.png" alt="Vernier Logo" width="428"/>
   <br>
   <br>
 </div>
