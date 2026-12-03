@@ -203,3 +203,19 @@ pytest
 ## License
 
 The code, model weights and training data are released under the [OlmoEarth Artifact License](LICENSE).
+
+## Citation
+
+If you use the code, model weights or training data, please cite:
+
+```bibtex
+@article{Shah2026Vernier,
+  title   = {Vernier: Learning to Resolve Subkilometer Surface Weather from Observations},
+  author  = {Shah, Ando and Zhang, Yawen and Bastani, Favyen and Sablon, Hadrien and Wolters, Piper and
+             Redmon, Joseph and Hess, Philipp and Arcomano, Troy and Chuang, John and Wang, Sherrie and
+             Watt-Meyer, Oliver and Tseng, Gabriel},
+  journal = {arXiv preprint arXiv:2611.39922},
+  year    = {2026},
+  url     = {https://arxiv.org/abs/2611.39922}
+}
+```
