@@ -209,7 +209,7 @@ class ZarrDataset(GeoDataset):
         y_dim: str = "lat",
         transforms: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         output_meta: bool = True,
-        chunks: str | dict | None = "auto",
+        chunks: str | dict | None = None,
         name: str | None = None,
         mask_and_scale: bool = True,
         normalize: bool = False,
@@ -248,11 +248,10 @@ class ZarrDataset(GeoDataset):
             output_meta: if True, include 'meta' key in __getitem__ output
                 (set to False for secondary datasets in MetaZarrDataset)
             chunks: forwarded to ``xarray.open_dataset(... chunks=...)``.
-                Default ``"auto"`` (Dask auto-sized chunks). Pass ``{}`` to use the file's
-                native zarr chunks (required for stores that contain any
-                object-dtype variable like a rioxarray ``spatial_ref``
-                scalar — auto-sizing can't estimate object bytesize).
-                Pass ``None`` to skip Dask entirely.
+                Default ``None``: read without Dask, as every config of this repository does.
+                ``"auto"`` (Dask auto-sized chunks) and ``{}`` (the file's native zarr chunks,
+                required for stores that contain an object-dtype variable like a rioxarray
+                ``spatial_ref`` scalar) need the ``dask`` package, which is not a dependency.
             mask_and_scale: forwarded to ``xarray.open_dataset`` (CF ``_FillValue`` / scale decoding).
             name: the stats table this child is normalized with, and its label in messages.
             normalize: z-score this child's output keys (applied by ``MetaNormalize``).
