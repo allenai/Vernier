@@ -1,14 +1,29 @@
-# Vernier
+<div align="center">
+  <img src="assets/Vernier-logo.png" alt="Vernier Logo" width="600"/>
+  <br>
+  <br>
+</div>
+<p align="center">
+  <a href="LICENSE">
+    <img alt="License" src="https://img.shields.io/badge/license-OlmoEarth-green">
+  </a>
+  <a href="https://allenai.org/blog/weather-downscaling">
+    <img alt="Blog Post" src="https://img.shields.io/badge/Vernier-blog-F0529C">
+  </a>
+  <a href="https://arxiv.org/abs/2611.39922">
+    <img alt="Paper" src="https://img.shields.io/badge/Vernier-arxiv-blue">
+  </a>
+  <a href="https://huggingface.co/allenai/vernier">
+    <img alt="Model Checkpoints" src="https://img.shields.io/badge/%F0%9F%A4%97%20HF-Models-yellow">
+  </a>
+  <a href="https://huggingface.co/datasets/allenai/vernier-training">
+    <img alt="Training Data" src="https://img.shields.io/badge/%F0%9F%A4%97%20HF-Dataset-yellow">
+  </a>
+</p>
 
-Learning to resolve subkilometer surface weather from observations.
-
-Vernier corrects HRRR forecasts of 10 m wind, 2 m temperature and dew point to a 100 m grid over the HRRR domain (the
-continental US and adjacent parts of Canada and Mexico), trained on weather-station observations. Vernier-Det gives one
-field; Vernier-Prob gives an ensemble.
-
-This repository trains and evaluates the models of the paper from one released dataset: Vernier-Det, Vernier-Prob, the
-ablation rows and the trained baselines (U-Net, CorrDiff). Searchlight then forecasts a whole region with a trained
-model.
+Vernier sharpens HRRR weather forecasts of temperature, dew point and wind to 100 m over the HRRR domain (the
+continental US and adjacent parts of Canada and Mexico), learning from weather-station observations. This repository
+trains and evaluates the paper's models, and Searchlight runs them over whole regions.
 
 ## Install
 
