@@ -56,7 +56,7 @@ Without it the command stops and says so.
 
 ```bash
 python -m vernier.searchlight /models/vernier-prob-hrrr-ops \
-    --data /data/vernier-training_v1.zarr --region topanga.geojson \
+    --data /data/vernier-training_v1.1.zarr --region topanga.geojson \
     --init 2025-01-07T00 --valid 2025-01-07T15 --members 32 \
     --out /scratch/topanga
 ```
@@ -148,7 +148,7 @@ domain take about 1 GB, and the size grows with the area.
 ## Two checkpoints as one ensemble
 
 Give several checkpoints to pool their members into one ensemble. The paper's operational forecast uses two
-Vernier-Prob models, one with weather-conditioned noise and one with global noise, with 32 members each:
+Vernier-Prob models, one with weather-conditioned noise injection and one with global noise injection, with 32 members each:
 
 ```bash
 python -m vernier.searchlight /models/vernier-prob-hrrr-ops /models/vernier-prob-global-ops \

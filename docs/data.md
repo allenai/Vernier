@@ -15,7 +15,7 @@ One Zarr v2 store of 525 GB (489 GiB) in about 246,000 files, with two datasets:
 | `spatio_temporal` | `train` | 11,200,000 | checkerboard train cells, 2017–2025. Vernier-Prob reads all of it, Vernier-Det the first 8,960,000 |
 | | `val` | 50,000 | validation cells, 2017–2025: the set of the ablation table. Validation during training reads the first 5,000 |
 | | `test` | 50,000 | test cells, January–September 2026: the main results table |
-| `operational` | `train` | 11,200,000 | all CONUS cells, 2017–2025 |
+| `operational` | `train` | 11,200,000 | all cells of the HRRR domain, 2017–2025 |
 | | `val` | 5,000 | 2024, in-sample: used only during training |
 | | `test` | 50,000 | January–September 2026: the operational results table, HRRR domain |
 
@@ -48,7 +48,7 @@ row cannot be trained from it), the AlphaEarth embedding, and the Pacific Northw
 ## Download
 
 ```bash
-python -m vernier.data.release.download /data/vernier-training_v1.1.zarr --url <address of the hosted store>
+python -m vernier.data.release.download /data/vernier-training_v1.1.zarr --url https://huggingface.co/datasets/allenai/vernier-training/resolve/main
 ```
 
 `--group spatio_temporal` fetches one dataset, and `--group spatio_temporal --split test` one split of it, each with
@@ -56,7 +56,8 @@ the static rasters and the metadata it needs (so no download is smaller than 394
 checked against the manifest as it arrives. An interrupted download resumes: files already present with the right size
 are kept. At the end the command reads 64 samples back through the loader.
 
-For a store on Hugging Face the address is `https://huggingface.co/datasets/<organisation>/<name>/resolve/main`.
+The release is hosted at [allenai/vernier-training](https://huggingface.co/datasets/allenai/vernier-training); for another copy on Hugging Face the address is
+`https://huggingface.co/datasets/<organisation>/<name>/resolve/main`.
 
 Then point the code at the store:
 
