@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_table_names_configs_and_digests():
-    assert set(weights.RELEASED) == {"vernier-det-ops", "vernier-prob-hrrr-ops", "vernier-prob-global-ops"}
+    base = {"vernier-det-ops", "vernier-prob-hrrr-ops", "vernier-prob-global-ops"}
+    assert set(weights.RELEASED) == base | {f"{n}-tau35" for n in base}
     for name, r in weights.RELEASED.items():
         assert r.name == name
         assert r.dataset == "operational"

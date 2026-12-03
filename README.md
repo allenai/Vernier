@@ -84,13 +84,26 @@ they are; no conversion is needed.
 Vernier-Det is deterministic: it gives one forecast. Vernier-Prob is probabilistic: it gives an ensemble of
 forecasts, and is fine-tuned from Vernier-Det.
 
+There are two sets. They differ only in the spectral-loss threshold τ (`phys_head.spec_tau`), which limits fine-scale
+wind detail: τ = 3.5 allows more detail and is the set used in our demo.
+
+**τ = 2.5**
+
 | Name | Model | Config |
 |---|---|---|
 | `vernier-det-ops` | Vernier-Det | `vernier_det_operational` |
 | `vernier-prob-hrrr-ops` | Vernier-Prob, weather-conditioned noise injection | `vernier_prob_weather_operational` |
 | `vernier-prob-global-ops` | Vernier-Prob, global noise injection | `vernier_prob_global_operational` |
 
-Vernier-Prob's 64-member ensemble is the two Vernier-Prob checkpoints together, 32 members each.
+**τ = 3.5**
+
+| Name | Model | Config |
+|---|---|---|
+| `vernier-det-ops-tau35` | Vernier-Det | `vernier_det_operational phys_head.spec_tau=3.5` |
+| `vernier-prob-hrrr-ops-tau35` | Vernier-Prob, weather-conditioned noise injection | `vernier_prob_weather_operational phys_head.spec_tau=3.5` |
+| `vernier-prob-global-ops-tau35` | Vernier-Prob, global noise injection | `vernier_prob_global_operational phys_head.spec_tau=3.5` |
+
+In each set, Vernier-Prob's 64-member ensemble is the two Vernier-Prob checkpoints together, 32 members each.
 
 Check that downloaded checkpoints are complete and load:
 

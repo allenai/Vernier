@@ -73,6 +73,34 @@ RELEASED: dict[str, Released] = {
             1138520146,
             "ccd9b4820880a2da0f926df9500e5d44c67769e914a94ba6d5390c4528f81125",
         ),
+        # The same three models with spectral-loss threshold tau = 3.5 (the set the demo uses).
+        Released(
+            "vernier-det-ops-tau35",
+            "Vernier-Det, tau 3.5",
+            "operational",
+            "vernier_det_operational phys_head.spec_tau=3.5",
+            4000,
+            1035278010,
+            "23eb7b1067186f0e995fb4841460f9a54a171da8092a62ef1fb598462adb4f99",
+        ),
+        Released(
+            "vernier-prob-hrrr-ops-tau35",
+            "Vernier-Prob, weather-conditioned noise injection, tau 3.5",
+            "operational",
+            "vernier_prob_weather_operational phys_head.spec_tau=3.5",
+            10000,
+            1136942548,
+            "5e7215a8a36db5130e039f6dc213be53abbdfa76087edbbf174b97193414abcd",
+        ),
+        Released(
+            "vernier-prob-global-ops-tau35",
+            "Vernier-Prob, global noise injection, tau 3.5",
+            "operational",
+            "vernier_prob_global_operational phys_head.spec_tau=3.5 batch_size=140",
+            10000,
+            1138520146,
+            "ddb3e77b2d33eca04ee5dac7a20f9e3a2c3d00f1bd29368b0a3978976268fbea",
+        ),
     )
 }
 
@@ -150,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "list":
         print(f"Download: {WEIGHTS_URL or 'not published yet'}")
         for r in RELEASED.values():
-            print(f"{r.name:32s} {r.model:42s} {r.dataset:16s} {r.config}")
+            print(f"{r.name:32s} {r.model:58s} {r.dataset:16s} {r.config}")
         return 0
     return 1 if check(args.root, args.names, args.device, not args.no_sha) else 0
 
