@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/Vernier-logo.png" alt="Vernier Logo" width="600"/>
+  <img src="assets/Vernier-logo.png" alt="Vernier Logo" width="400"/>
   <br>
   <br>
 </div>
@@ -12,6 +12,9 @@
   </a>
   <a href="https://arxiv.org/abs/2611.39922">
     <img alt="Paper" src="https://img.shields.io/badge/Vernier-arxiv-blue">
+  </a>
+  <a href="https://vernier.allen.ai">
+    <img alt="Demo" src="https://img.shields.io/badge/Vernier-demo-orange">
   </a>
   <a href="https://huggingface.co/allenai/vernier">
     <img alt="Model Checkpoints" src="https://img.shields.io/badge/%F0%9F%A4%97%20HF-Models-yellow">
