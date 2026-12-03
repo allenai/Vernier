@@ -7,9 +7,6 @@
   <a href="LICENSE">
     <img alt="License" src="https://img.shields.io/badge/license-OlmoEarth-green">
   </a>
-  <a href="https://allenai.org/blog/weather-downscaling">
-    <img alt="Blog Post" src="https://img.shields.io/badge/Vernier-blog-F0529C">
-  </a>
   <a href="https://arxiv.org/abs/2611.39922">
     <img alt="Paper" src="https://img.shields.io/badge/Vernier-arxiv-blue">
   </a>
