@@ -37,7 +37,7 @@ model.
 uv sync            # or: pip install -e .
 ```
 
-Linux with NVIDIA GPUs is the tested platform. On macOS, `uv sync` needs GDAL first (`brew install gdal`), because
+Linux with NVIDIA GPUs is the tested platform. On macOS 14 or older, `uv sync` needs GDAL first (`brew install gdal`), because
 `rasterio` has no prebuilt package there.
 
 `uv sync` uses Python 3.12 and fetches it when the machine has none. On Linux it installs the PyTorch CUDA 12.8 wheels.
