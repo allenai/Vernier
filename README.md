@@ -206,16 +206,14 @@ The code, model weights and training data are released under the [OlmoEarth Arti
 
 ## Citation
 
-If you use the code, model weights or training data, please cite:
+Vernier is currently under review. If you use the methodology, code, model weights or training data, please cite the preprint:
 
 ```bibtex
-@article{Shah2026Vernier,
-  title   = {Vernier: Learning to Resolve Subkilometer Surface Weather from Observations},
-  author  = {Shah, Ando and Zhang, Yawen and Bastani, Favyen and Sablon, Hadrien and Wolters, Piper and
-             Redmon, Joseph and Hess, Philipp and Arcomano, Troy and Chuang, John and Wang, Sherrie and
-             Watt-Meyer, Oliver and Tseng, Gabriel},
-  journal = {arXiv preprint arXiv:2611.39922},
-  year    = {2026},
-  url     = {https://arxiv.org/abs/2611.39922}
+@article{shah2026vernier,
+  title={Vernier: Learning to Resolve Subkilometer Surface Weather from Observations},
+  author={Shah, Ando and Zhang, Yawen and Bastani, Favyen and Sablon, Hadrien and Wolters, Piper and Redmon, Joseph and Hess, Philipp and Arcomano, Troy and Chuang, John and Wang, Sherrie and others},
+  journal={arXiv preprint arXiv:2611.39922},
+  year={2026}
 }
+
 ```
